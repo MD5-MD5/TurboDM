@@ -4,6 +4,7 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
+import com.turbodm.app.browser.AdBlockEngine
 import com.turbodm.app.data.db.TurboDMDatabase
 import com.turbodm.app.data.preferences.SettingsRepository
 import com.turbodm.app.engine.DownloadManager
@@ -16,6 +17,9 @@ class TurboDMApplication : Application() {
     lateinit var settingsRepository: SettingsRepository
         private set
 
+    lateinit var adBlockEngine: AdBlockEngine
+        private set
+
     lateinit var downloadManager: DownloadManager
         private set
 
@@ -24,6 +28,7 @@ class TurboDMApplication : Application() {
         createNotificationChannels()
         database = TurboDMDatabase.getInstance(this)
         settingsRepository = SettingsRepository(this)
+        adBlockEngine = AdBlockEngine(this)
         downloadManager = DownloadManager(
             context = this,
             dao = database.downloadDao(),

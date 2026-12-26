@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import com.turbodm.app.data.model.DownloadCategory
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +16,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.Locale
 
 data class SavedFileResult(
     val uriString: String,
@@ -40,9 +42,7 @@ class StorageSaver(private val context: Context) {
         category: DownloadCategory
     ): SavedFileResult = withContext(Dispatchers.IO) {
         val safeName = FilenameUtils.sanitize(desiredFileName)
-        val effectiveMime = mimeType?.substringBefore(';')?.trim()
-            ?.takeIf { it.isNotBlank() }
-            ?: "application/octet-stream"
+        val effectiveMime = resolveMimeType(safeName, mimeType)
         val relativeFolder = "${Environment.DIRECTORY_DOWNLOADS}/TurboDM/${category.folderName}"
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -50,6 +50,45 @@ class StorageSaver(private val context: Context) {
         } else {
             saveLegacyPublicOrApp(sourceFile, safeName, effectiveMime, category)
         }
+    }
+
+    private fun resolveMimeType(fileName: String, serverMime: String?): String {
+        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)
+        val explicitMime = when (ext) {
+            "apk", "xapk", "apks" -> "application/vnd.android.package-archive"
+            "zip" -> "application/zip"
+            "rar" -> "application/x-rar-compressed"
+            "7z" -> "application/x-7z-compressed"
+            "tar" -> "application/x-tar"
+            "gz", "tgz" -> "application/gzip"
+            "iso" -> "application/x-iso9660-image"
+            "pdf" -> "application/pdf"
+            "epub" -> "application/epub+zip"
+            "mp4", "m4v" -> "video/mp4"
+            "mkv" -> "video/x-matroska"
+            "webm" -> "video/webm"
+            "mp3" -> "audio/mpeg"
+            "m4a" -> "audio/mp4"
+            "flac" -> "audio/flac"
+            "ogg", "opus" -> "audio/ogg"
+            else -> null
+        }
+        if (explicitMime != null) return explicitMime
+
+        val cleanedServer = serverMime?.substringBefore(';')?.trim()?.lowercase(Locale.US)
+        if (
+            !cleanedServer.isNullOrBlank() &&
+            cleanedServer != "application/octet-stream" &&
+            cleanedServer != "binary/octet-stream" &&
+            cleanedServer != "text/plain"
+        ) {
+            return cleanedServer
+        }
+
+        if (ext.isNotBlank()) {
+            MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)?.let { return it }
+        }
+        return cleanedServer?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
     }
 
     private fun saveWithMediaStore(

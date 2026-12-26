@@ -11,10 +11,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,6 +45,7 @@ import com.turbodm.app.ui.components.DownloadItemCard
 @Composable
 fun DownloadsScreen(
     downloads: List<DownloadWithChunks>,
+    onAddUrl: () -> Unit,
     onPause: (Long) -> Unit,
     onResume: (Long) -> Unit,
     onCancel: (Long) -> Unit,
@@ -84,126 +88,146 @@ fun DownloadsScreen(
     val totalSpeed = activeItems.sumOf { it.task.speedBytesPerSec }
     val totalThreads = activeItems.sumOf { it.task.activeThreads }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        Surface(color = MaterialTheme.colorScheme.surface) {
-            Column {
-                Row(
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Surface(color = MaterialTheme.colorScheme.surface) {
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Downloads",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (activeItems.isNotEmpty()) {
+                                    "${FilenameUtils.formatSpeed(totalSpeed)} · $totalThreads active threads"
+                                } else {
+                                    "${downloads.size} total items · Downloads/TurboDM"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = onAddUrl) {
+                                Icon(Icons.Rounded.Add, contentDescription = "Add download URL")
+                            }
+                            if (activeItems.isNotEmpty()) {
+                                IconButton(onClick = onPauseAll) {
+                                    Icon(Icons.Rounded.Pause, contentDescription = "Pause all")
+                                }
+                            }
+                            if (completedItems.isNotEmpty()) {
+                                IconButton(onClick = onClearCompleted) {
+                                    Icon(Icons.Rounded.DeleteSweep, contentDescription = "Clear completed")
+                                }
+                            }
+                            IconButton(onClick = onOpenSettings) {
+                                Icon(Icons.Rounded.Settings, contentDescription = "Settings")
+                            }
+                        }
+                    }
+
+                    TabRow(
+                        selectedTabIndex = selectedFilter,
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ) {
+                        val counts = listOf(activeItems.size, pausedItems.size, queuedItems.size, completedItems.size)
+                        filters.forEachIndexed { index, title ->
+                            Tab(
+                                selected = selectedFilter == index,
+                                onClick = { selectedFilter = index },
+                                text = {
+                                    Text(
+                                        text = "$title (${counts[index]})",
+                                        maxLines = 1,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (selectedFilter == index) FontWeight.SemiBold else FontWeight.Medium
+                                        )
+                                    )
+                                }
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+            }
+
+            if (displayed.isEmpty()) {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .fillMaxSize()
+                        .padding(32.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Text(
-                            text = "Downloads",
-                            style = MaterialTheme.typography.titleLarge,
+                            text = when (selectedFilter) {
+                                0 -> "No active downloads"
+                                1 -> "No paused downloads"
+                                2 -> "Queue is empty"
+                                else -> "No completed files yet"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = if (activeItems.isNotEmpty()) {
-                                "${FilenameUtils.formatSpeed(totalSpeed)} · $totalThreads active threads"
-                            } else {
-                                "${downloads.size} total items · Downloads/TurboDM"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "Paste a direct download link or browse inside the Browser tab to capture and accelerate files automatically.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
                         )
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (activeItems.isNotEmpty()) {
-                            IconButton(onClick = onPauseAll) {
-                                Icon(Icons.Rounded.Pause, contentDescription = "Pause all")
-                            }
-                        }
-                        if (completedItems.isNotEmpty()) {
-                            IconButton(onClick = onClearCompleted) {
-                                Icon(Icons.Rounded.DeleteSweep, contentDescription = "Clear completed")
-                            }
-                        }
-                        IconButton(onClick = onOpenSettings) {
-                            Icon(Icons.Rounded.Settings, contentDescription = "Settings")
+                        Button(onClick = onAddUrl) {
+                            Icon(Icons.Rounded.Add, contentDescription = null)
+                            Text("Paste Download URL", modifier = Modifier.padding(start = 6.dp))
                         }
                     }
                 }
-
-                TabRow(
-                    selectedTabIndex = selectedFilter,
-                    containerColor = MaterialTheme.colorScheme.surface
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 88.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val counts = listOf(activeItems.size, pausedItems.size, queuedItems.size, completedItems.size)
-                    filters.forEachIndexed { index, title ->
-                        Tab(
-                            selected = selectedFilter == index,
-                            onClick = { selectedFilter = index },
-                            text = {
-                                Text(
-                                    text = "$title (${counts[index]})",
-                                    maxLines = 1,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = if (selectedFilter == index) FontWeight.SemiBold else FontWeight.Medium
-                                    )
-                                )
-                            }
+                    items(displayed, key = { it.task.id }) { item ->
+                        DownloadItemCard(
+                            item = item,
+                            onPause = { onPause(item.task.id) },
+                            onResume = { onResume(item.task.id) },
+                            onCancel = { onCancel(item.task.id) },
+                            onOpen = { onOpen(item.task) },
+                            onDelete = { onDelete(item.task.id) }
                         )
                     }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
 
-        if (displayed.isEmpty()) {
-            Box(
+        if (displayed.isNotEmpty()) {
+            ExtendedFloatingActionButton(
+                onClick = onAddUrl,
+                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                text = { Text("Add URL") },
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(32.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Download,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = when (selectedFilter) {
-                            0 -> "No active downloads"
-                            1 -> "No paused downloads"
-                            2 -> "Queue is empty"
-                            else -> "No completed files yet"
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Open any file link in the Browser tab to capture and accelerate it automatically.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(displayed, key = { it.task.id }) { item ->
-                    DownloadItemCard(
-                        item = item,
-                        onPause = { onPause(item.task.id) },
-                        onResume = { onResume(item.task.id) },
-                        onCancel = { onCancel(item.task.id) },
-                        onOpen = { onOpen(item.task) },
-                        onDelete = { onDelete(item.task.id) }
-                    )
-                }
-            }
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp)
+            )
         }
     }
 }

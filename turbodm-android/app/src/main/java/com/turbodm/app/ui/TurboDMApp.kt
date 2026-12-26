@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.zIndex
 import com.turbodm.app.data.model.DownloadStatus
+import com.turbodm.app.ui.components.AddUrlDialog
 import com.turbodm.app.ui.components.DownloadCaptureSheet
 import com.turbodm.app.ui.screens.BrowserScreen
 import com.turbodm.app.ui.screens.DownloadsScreen
@@ -32,7 +33,10 @@ import com.turbodm.app.ui.state.MainViewModel
 fun TurboDMApp(viewModel: MainViewModel) {
     val selectedTab by viewModel.selectedTab.collectAsState()
     val showSettings by viewModel.showSettings.collectAsState()
+    val showAddUrlDialog by viewModel.showAddUrlDialog.collectAsState()
+    val pendingBrowserUrl by viewModel.pendingBrowserUrl.collectAsState()
     val settings by viewModel.settings.collectAsState()
+    val adBlockStats by viewModel.adBlockStats.collectAsState()
     val downloads by viewModel.downloads.collectAsState()
     val bookmarks by viewModel.bookmarks.collectAsState()
     val capturedDownload by viewModel.capturedDownload.collectAsState()
@@ -82,7 +86,7 @@ fun TurboDMApp(viewModel: MainViewModel) {
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Keep WebView alive while switching tabs so login sessions & pages never reload
+            // Keep browser tabs alive while switching to Downloads/Settings
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -90,6 +94,8 @@ fun TurboDMApp(viewModel: MainViewModel) {
                     .alpha(if (!showSettings && selectedTab == 0) 1f else 0f)
             ) {
                 BrowserScreen(
+                    adBlockEngine = viewModel.adBlockEngine,
+                    adBlockStats = adBlockStats,
                     popupBlockerEnabled = settings.popupBlockerEnabled,
                     adBlockerEnabled = settings.adBlockerEnabled,
                     blockExternalApps = settings.blockExternalApps,
@@ -97,13 +103,18 @@ fun TurboDMApp(viewModel: MainViewModel) {
                     blockedPopupsCount = blockedPopups,
                     blockedAppsCount = blockedApps,
                     bookmarks = bookmarks,
+                    pendingExternalUrl = pendingBrowserUrl,
+                    onConsumePendingExternalUrl = viewModel::consumePendingBrowserUrl,
                     onDownloadCaptured = viewModel::onDownloadCaptured,
+                    onOpenAddUrl = viewModel::openAddUrlDialog,
                     onAdBlocked = viewModel::incrementBlockedAd,
                     onPopupBlocked = viewModel::incrementBlockedPopup,
                     onExternalAppBlocked = viewModel::incrementBlockedApp,
                     onPopupBlockerChange = viewModel::setPopupBlockerEnabled,
                     onAdBlockerChange = viewModel::setAdBlockerEnabled,
                     onBlockExternalAppsChange = viewModel::setBlockExternalApps,
+                    onUpdateAdBlockLists = viewModel::updateAdBlockLists,
+                    onClearBrowsingData = viewModel::clearBrowsingData,
                     onToggleBookmark = viewModel::toggleBookmark,
                     onDeleteBookmark = viewModel::deleteBookmark,
                     onOpenSettings = viewModel::openSettings,
@@ -118,6 +129,7 @@ fun TurboDMApp(viewModel: MainViewModel) {
                 ) {
                     DownloadsScreen(
                         downloads = downloads,
+                        onAddUrl = viewModel::openAddUrlDialog,
                         onPause = viewModel::pauseDownload,
                         onResume = viewModel::resumeDownload,
                         onCancel = viewModel::cancelDownload,
@@ -137,6 +149,7 @@ fun TurboDMApp(viewModel: MainViewModel) {
                 ) {
                     SettingsScreen(
                         settings = settings,
+                        adBlockStats = adBlockStats,
                         onBack = viewModel::closeSettings,
                         onDefaultConnectionsChange = viewModel::setDefaultConnections,
                         onMaxSimultaneousChange = viewModel::setMaxSimultaneousDownloads,
@@ -145,6 +158,7 @@ fun TurboDMApp(viewModel: MainViewModel) {
                         onPopupBlockerChange = viewModel::setPopupBlockerEnabled,
                         onAdBlockerChange = viewModel::setAdBlockerEnabled,
                         onBlockExternalAppsChange = viewModel::setBlockExternalApps,
+                        onUpdateAdBlockLists = viewModel::updateAdBlockLists,
                         onThemeModeChange = viewModel::setThemeMode
                     )
                 }
@@ -152,11 +166,19 @@ fun TurboDMApp(viewModel: MainViewModel) {
         }
     }
 
+    if (showAddUrlDialog) {
+        AddUrlDialog(
+            onConfirm = viewModel::submitManualUrl,
+            onDismiss = viewModel::dismissAddUrlDialog
+        )
+    }
+
     capturedDownload?.let { captured ->
         DownloadCaptureSheet(
             captured = captured,
             defaultConnections = settings.defaultConnections,
             onStart = viewModel::startCapturedDownload,
+            onOpenInBrowser = viewModel::openUrlInBrowser,
             onDismiss = viewModel::dismissCapturedDownload
         )
     }

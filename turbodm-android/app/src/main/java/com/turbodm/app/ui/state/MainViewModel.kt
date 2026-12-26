@@ -3,10 +3,12 @@ package com.turbodm.app.ui.state
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.webkit.CookieManager
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.turbodm.app.TurboDMApplication
+import com.turbodm.app.browser.AdBlockStats
 import com.turbodm.app.browser.DownloadInterceptor
 import com.turbodm.app.data.db.BookmarkEntity
 import com.turbodm.app.data.db.DownloadEntity
@@ -29,12 +31,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val dao = app.database.downloadDao()
     private val settingsRepo = app.settingsRepository
     private val downloadManager = app.downloadManager
+    val adBlockEngine = app.adBlockEngine
 
     val settings: StateFlow<AppSettings> = settingsRepo.settingsFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = AppSettings()
     )
+
+    val adBlockStats: StateFlow<AdBlockStats> = adBlockEngine.stats
 
     val downloads: StateFlow<List<DownloadWithChunks>> = downloadManager.downloadsFlow.stateIn(
         scope = viewModelScope,
@@ -53,6 +58,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _showSettings = MutableStateFlow(false)
     val showSettings: StateFlow<Boolean> = _showSettings.asStateFlow()
+
+    private val _showAddUrlDialog = MutableStateFlow(false)
+    val showAddUrlDialog: StateFlow<Boolean> = _showAddUrlDialog.asStateFlow()
+
+    private val _pendingBrowserUrl = MutableStateFlow<String?>(null)
+    val pendingBrowserUrl: StateFlow<String?> = _pendingBrowserUrl.asStateFlow()
 
     private val _capturedDownload = MutableStateFlow<CapturedDownload?>(null)
     val capturedDownload: StateFlow<CapturedDownload?> = _capturedDownload.asStateFlow()
@@ -79,6 +90,61 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _showSettings.value = false
     }
 
+    fun openAddUrlDialog() {
+        _showAddUrlDialog.value = true
+    }
+
+    fun dismissAddUrlDialog() {
+        _showAddUrlDialog.value = false
+    }
+
+    fun submitManualUrl(url: String, customFileName: String?, referer: String?) {
+        _showAddUrlDialog.value = false
+        if (!DownloadInterceptor.isHttpUrl(url)) {
+            Toast.makeText(app, "Invalid download URL", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val defaultUa =
+            "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        val captured = DownloadInterceptor.buildCapturedDownload(
+            url = url,
+            userAgent = defaultUa,
+            contentDisposition = null,
+            mimeType = null,
+            contentLength = -1L,
+            referer = referer
+        )
+        val withCustomName = if (!customFileName.isNullOrBlank()) {
+            captured.copy(suggestedFileName = FilenameUtils.sanitize(customFileName))
+        } else {
+            captured
+        }
+        onDownloadCaptured(withCustomName)
+    }
+
+    fun openUrlInBrowser(url: String) {
+        _capturedDownload.value = null
+        _showSettings.value = false
+        _selectedTab.value = 0
+        _pendingBrowserUrl.value = url
+    }
+
+    fun consumePendingBrowserUrl() {
+        _pendingBrowserUrl.value = null
+    }
+
+    fun updateAdBlockLists() {
+        viewModelScope.launch {
+            val ok = adBlockEngine.updateFilterLists()
+            val rules = adBlockEngine.stats.value.ruleCount
+            Toast.makeText(
+                app,
+                if (ok) "AdBlock filters updated ($rules rules)" else "Failed to update filters — using built-in list",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
     fun incrementBlockedAd() {
         _blockedAdsCount.update { it + 1 }
     }
@@ -91,10 +157,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _blockedAppsCount.update { it + 1 }
     }
 
-    fun resetShieldCounts() {
-        _blockedAdsCount.value = 0
-        _blockedPopupsCount.value = 0
-        _blockedAppsCount.value = 0
+    fun clearBrowsingData() {
+        runCatching {
+            CookieManager.getInstance().removeAllCookies(null)
+            CookieManager.getInstance().flush()
+        }
+        Toast.makeText(app, "Cookies and cache cleared", Toast.LENGTH_SHORT).show()
     }
 
     fun onDownloadCaptured(captured: CapturedDownload) {
@@ -107,7 +175,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        // Avoid duplicating dialog for the exact same active prompt URL
         if (_capturedDownload.value?.url == captured.url) return
         _capturedDownload.value = captured
 
@@ -176,7 +243,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleBookmark(title: String, url: String) {
-        if (url.isBlank() || url == "about:blank") return
+        if (url.isBlank() || url == "about:blank" || url.startsWith("turbodm://")) return
         viewModelScope.launch {
             val exists = dao.countBookmarkByUrl(url) > 0
             if (exists) {

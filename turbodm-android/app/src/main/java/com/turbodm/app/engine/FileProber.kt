@@ -116,8 +116,15 @@ class FileProber(private val client: OkHttpClient) {
     ): Request.Builder {
         val builder = Request.Builder()
             .url(url)
+            .header("Accept", "*/*")
+            .header("Accept-Language", "en-US,en;q=0.9")
             .header("Accept-Encoding", "identity")
-            .header("User-Agent", userAgent.ifBlank { "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36" })
+            .header(
+                "User-Agent",
+                userAgent.ifBlank {
+                    "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                }
+            )
         if (!referer.isNullOrBlank()) {
             builder.header("Referer", referer)
         }

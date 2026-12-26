@@ -78,6 +78,14 @@ object DownloadInterceptor {
         return ext in downloadableExtensions
     }
 
+    fun hasExplicitDownloadExtension(url: String?): Boolean {
+        if (!isHttpUrl(url)) return false
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        val lastSegment = uri.lastPathSegment?.lowercase().orEmpty()
+        val ext = lastSegment.substringAfterLast('.', "")
+        return ext in downloadableExtensions
+    }
+
     fun isDownloadableMime(mimeType: String?): Boolean {
         if (mimeType.isNullOrBlank()) return false
         val normalized = mimeType.substringBefore(';').trim().lowercase()

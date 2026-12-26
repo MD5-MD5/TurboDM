@@ -187,7 +187,8 @@ test('AndroidManifest declares exact required permissions and excludes external 
   const ktFiles = walk(ROOT).filter((f) => f.endsWith('.kt'));
   for (const rel of ktFiles) {
     const content = read(rel);
-    assert.equal(content.includes('ClipboardManager'), false, `Unexpected ClipboardManager usage in ${rel}`);
+    assert.equal(content.includes('addPrimaryClipChangedListener'), false, `Unexpected background clipboard monitor in ${rel}`);
+    assert.equal(content.includes('OnPrimaryClipChangedListener'), false, `Unexpected background clipboard listener in ${rel}`);
   }
 });
 
@@ -246,22 +247,34 @@ test('every XML resource has a valid declaration and non-empty root element', ()
   }
 });
 
-test('browser shield and WebView reliability fixes are present', () => {
+test('browser shield, multi-tab browser, EasyList engine, media sniffer, and paste URL dialog are present', () => {
+  const adBlock = read('app/src/main/java/com/turbodm/app/browser/AdBlockEngine.kt');
+  const sniffer = read('app/src/main/java/com/turbodm/app/browser/MediaSniffer.kt');
   const blocker = read('app/src/main/java/com/turbodm/app/browser/PopupBlocker.kt');
   const interceptor = read('app/src/main/java/com/turbodm/app/browser/DownloadInterceptor.kt');
   const browser = read('app/src/main/java/com/turbodm/app/ui/screens/BrowserScreen.kt');
+  const sheets = read('app/src/main/java/com/turbodm/app/ui/screens/BrowserSheets.kt');
+  const addUrl = read('app/src/main/java/com/turbodm/app/ui/components/AddUrlDialog.kt');
+  const captureSheet = read('app/src/main/java/com/turbodm/app/ui/components/DownloadCaptureSheet.kt');
+  const downloads = read('app/src/main/java/com/turbodm/app/ui/screens/DownloadsScreen.kt');
+  const storage = read('app/src/main/java/com/turbodm/app/engine/StorageSaver.kt');
   const settings = read('app/src/main/java/com/turbodm/app/ui/screens/SettingsScreen.kt');
   const viewModel = read('app/src/main/java/com/turbodm/app/ui/state/MainViewModel.kt');
+
+  assert.equal(adBlock.includes('easylist.to/easylist/easylist.txt'), true);
+  assert.equal(adBlock.includes('easylist.to/easylist/easyprivacy.txt'), true);
+  assert.equal(adBlock.includes('pgl.yoyo.org'), true);
+  assert.equal(adBlock.includes('StevenBlack/hosts'), true);
+  assert.equal(sniffer.includes('fun sniffFromUrl('), true);
 
   assert.equal(blocker.includes('fun isAdOrTrackerUrl('), true);
   assert.equal(blocker.includes('fun isExternalAppScheme('), true);
   assert.equal(blocker.includes('fun emptyBlockedResponseForUrl('), true);
   assert.equal(blocker.includes('const val AD_SHIELD_JS'), true);
-  assert.equal(blocker.includes('doubleclick.net'), true);
-  assert.equal(blocker.includes('intent'), true);
+  assert.equal(blocker.includes('isUserGesture: Boolean = true'), true);
 
   assert.equal(interceptor.includes('fun isHttpUrl('), true);
-  assert.equal(interceptor.includes('"/blob/"'), true);
+  assert.equal(interceptor.includes('fun hasExplicitDownloadExtension('), true);
 
   assert.equal(browser.includes('onShowCustomView'), true);
   assert.equal(browser.includes('onReceivedSslError'), true);
@@ -269,10 +282,24 @@ test('browser shield and WebView reliability fixes are present', () => {
   assert.equal(browser.includes('onJsAlert'), true);
   assert.equal(browser.includes('onShowFileChooser'), true);
   assert.equal(browser.includes('cleanMobileUserAgent'), true);
-  assert.equal(browser.includes('TurboDM Shield'), true);
-  assert.equal(browser.includes('Desktop site'), true);
+  assert.equal(browser.includes('setOnLongClickListener'), true);
+  assert.equal(browser.includes('MediaSniffer.sniffFromUrl'), true);
+  assert.equal(browser.includes('TabsBottomSheet'), true);
+  assert.equal(browser.includes('SnifferBottomSheet'), true);
+  assert.equal(browser.includes('BrowserHomeView'), true);
+
+  assert.equal(sheets.includes('TurboDM Shield'), true);
+  assert.equal(sheets.includes('Desktop site'), true);
+  assert.equal(sheets.includes('Update Open-Source Filter Lists'), true);
+
+  assert.equal(addUrl.includes('fun AddUrlDialog('), true);
+  assert.equal(addUrl.includes('Paste URL'), true);
+  assert.equal(downloads.includes('Add URL'), true);
+  assert.equal(captureSheet.includes('Open in Browser'), true);
+  assert.equal(storage.includes('resolveMimeType'), true);
 
   assert.equal(settings.includes('Ad & tracker blocker'), true);
+  assert.equal(settings.includes('Update AdBlock Lists'), true);
   assert.equal(settings.includes('Block external app redirects'), true);
   assert.equal(viewModel.includes('_blockedAdsCount.update'), true);
   assert.equal(viewModel.includes('_blockedAppsCount.update'), true);

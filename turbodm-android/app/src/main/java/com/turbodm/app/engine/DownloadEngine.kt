@@ -294,18 +294,28 @@ class DownloadEngine(
                 var attempt = 0
                 while (true) {
                     try {
-                        val request = buildDownloadRequest(task).build()
-                        client.newCall(request).execute().use { response ->
-                            if (!response.isSuccessful) {
+                        val existingLength = if (partFile.exists()) partFile.length().coerceAtLeast(0L) else 0L
+                        val requestBuilder = buildDownloadRequest(task)
+                        if (existingLength > 0L) {
+                            requestBuilder.header("Range", "bytes=$existingLength-")
+                        }
+                        client.newCall(requestBuilder.build()).execute().use { response ->
+                            if (!response.isSuccessful && response.code != 416) {
                                 throw IOException("Server returned HTTP ${response.code}")
+                            }
+                            if (response.code == 416 && existingLength > 0L) {
+                                // Already downloaded completely
+                                totalDownloaded.set(existingLength)
+                                return@withContext
                             }
                             val body = response.body ?: throw IOException("Empty response body")
                             val input = body.byteStream()
                             val buffer = ByteArray(bufferSize)
-                            var written = 0L
-                            totalDownloaded.set(0L)
+                            val appendMode = response.code == 206 && existingLength > 0L
+                            var written = if (appendMode) existingLength else 0L
+                            totalDownloaded.set(written)
 
-                            FileOutputStream(partFile, false).use { output ->
+                            FileOutputStream(partFile, appendMode).use { output ->
                                 while (isActive) {
                                     val read = input.read(buffer)
                                     if (read == -1) break

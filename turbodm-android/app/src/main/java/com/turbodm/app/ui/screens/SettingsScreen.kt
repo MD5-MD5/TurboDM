@@ -5,20 +5,28 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -28,14 +36,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.turbodm.app.browser.AdBlockStats
 import com.turbodm.app.data.model.AppSettings
 import com.turbodm.app.data.model.ThemeMode
+import java.text.DateFormat
+import java.util.Date
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
+    adBlockStats: AdBlockStats,
     onBack: () -> Unit,
     onDefaultConnectionsChange: (Int) -> Unit,
     onMaxSimultaneousChange: (Int) -> Unit,
@@ -44,6 +56,7 @@ fun SettingsScreen(
     onPopupBlockerChange: (Boolean) -> Unit,
     onAdBlockerChange: (Boolean) -> Unit,
     onBlockExternalAppsChange: (Boolean) -> Unit,
+    onUpdateAdBlockLists: () -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -175,7 +188,7 @@ fun SettingsScreen(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            // Built-in Browser Section
+            // Built-in Browser & Shield Section
             Text(
                 text = "Built-in Browser & Shield",
                 style = MaterialTheme.typography.titleMedium,
@@ -190,7 +203,7 @@ fun SettingsScreen(
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text("Ad & tracker blocker", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        text = "Blocks ad networks, tracking scripts, and hides ad banners across websites.",
+                        text = "Uses EasyList, EasyPrivacy, Peter Lowe, and StevenBlack open-source filter lists.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -201,6 +214,57 @@ fun SettingsScreen(
                 )
             }
 
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (adBlockStats.ruleCount > 0) {
+                            "${adBlockStats.ruleCount} open-source rules loaded"
+                        } else {
+                            "Built-in offline starter list active"
+                        },
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                    Text(
+                        text = when {
+                            adBlockStats.isUpdating -> "Downloading EasyList, EasyPrivacy, Peter Lowe & StevenBlack..."
+                            adBlockStats.lastError != null -> adBlockStats.lastError
+                            adBlockStats.lastUpdatedMs > 0L ->
+                                "Last updated: ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(adBlockStats.lastUpdatedMs))}"
+                            else -> "Tap below to sync full EasyList + hosts blocklists."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = onUpdateAdBlockLists,
+                        enabled = !adBlockStats.isUpdating,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (adBlockStats.isUpdating) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (adBlockStats.isUpdating) "Updating filters..." else "Update AdBlock Lists")
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -209,7 +273,7 @@ fun SettingsScreen(
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text("Popup & redirect blocker", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        text = "Blocks unwanted ad popups and redirect traps while permitting real file downloads.",
+                        text = "Blocks automatic popunders and ad traps while allowing clicked download links.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

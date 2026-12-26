@@ -30,7 +30,6 @@ object PopupBlocker {
         "bet365affiliates.com",
         "ad-maven.com",
         "admaven.com",
-        "linkvertise.net",
         "popmyads.com",
         "popunder.net",
         "popundertotal.com",
@@ -39,14 +38,12 @@ object PopupBlocker {
         "realsrv.com",
         "magsrv.com",
         "a-ads.com",
-        "a.ads",
         "revenuehits.com",
         "ero-advertising.com",
         "eroadvertising.com",
         "bidvertiser.com",
         "trafficfactory.biz",
         "plugrush.com",
-        "yadro.ru",
         "doublepimp.com",
         "highperformanceformat.com",
         "effectivegatecpm.com",
@@ -67,10 +64,8 @@ object PopupBlocker {
         "s.optnx.com",
         "tzegilo.com",
         "uod2quk646.com",
-        "wistful-growth.com",
         "glizauvo.net",
         "stoampaliy.net",
-        "vix1.com",
         "coinhive.com",
         "coin-hive.com",
         "cryptoloot.pro",
@@ -79,7 +74,7 @@ object PopupBlocker {
         "minero.cc"
     )
 
-    // Subresource ad networks, programmatic bidders, and invasive trackers
+    // Built-in offline ad/tracker list active immediately before EasyList finishes syncing
     private val blockedAdAndTrackerHosts = mainFrameBlockedHosts + setOf(
         "doubleclick.net",
         "googlesyndication.com",
@@ -89,12 +84,10 @@ object PopupBlocker {
         "securepubads.g.doubleclick.net",
         "tpc.googlesyndication.com",
         "googletagservices.com",
-        "googletagmanager.com",
         "google-analytics.com",
         "analytics.google.com",
         "region1.google-analytics.com",
         "ssl.google-analytics.com",
-        "fundingchoicesmessages.google.com",
         "outbrain.com",
         "taboola.com",
         "mgid.com",
@@ -148,12 +141,9 @@ object PopupBlocker {
         "flurry.com",
         "adjust.com",
         "appsflyer.com",
-        "branch.io",
         "kochava.com",
         "mixpanel.com",
         "amplitude.com",
-        "segment.io",
-        "segment.com",
         "hotjar.com",
         "fullstory.com",
         "clarity.ms",
@@ -161,15 +151,10 @@ object PopupBlocker {
         "crazyegg.com",
         "luckyorange.com",
         "inspectlet.com",
-        "newrelic.com",
-        "nr-data.net",
-        "bugsnag.com",
         "statcounter.com",
         "histats.com",
         "clicky.com",
         "getclicky.com",
-        "matomo.org",
-        "piwik.pro",
         "connect.facebook.net",
         "pixel.facebook.com",
         "an.facebook.com",
@@ -179,23 +164,19 @@ object PopupBlocker {
         "ads-twitter.com",
         "analytics.twitter.com",
         "ads.linkedin.com",
-        "snap.licdn.com",
         "px.ads.linkedin.com",
         "bat.bing.com",
         "ads.yahoo.com",
         "gemini.yahoo.com",
         "analytics.yahoo.com",
         "advertising.apple.com",
-        "metrics.icloud.com",
         "ads.pinterest.com",
         "ct.pinterest.com",
         "tr.snapchat.com",
-        "sc-static.net",
         "teads.tv",
         "connatix.com",
         "spotxchange.com",
         "springserve.com",
-        "jwpltx.com",
         "imasdk.googleapis.com",
         "bidswitch.net",
         "turn.com",
@@ -210,18 +191,11 @@ object PopupBlocker {
         "eyeota.net",
         "crwdcntrl.net",
         "lotame.com",
-        "addthis.com",
-        "sharethis.com",
         "buysellads.com",
-        "carbonads.net",
-        "carbonads.com",
-        "ethicalads.io",
-        "adtechus.com",
         "adblade.com",
         "adcash.com",
         "adnium.com",
         "adxpansion.com",
-        "chaturbate.com",
         "traffichaus.com",
         "juicyads.net",
         "trafficstars.com",
@@ -236,7 +210,6 @@ object PopupBlocker {
         "an.yandex.ru",
         "metrika.yandex.ru",
         "ad.mail.ru",
-        "top-fwz1.mail.ru",
         "cpro.baidu.com",
         "pos.baidu.com",
         "hm.baidu.com"
@@ -263,14 +236,12 @@ object PopupBlocker {
         "/gpt.js",
         "/pubads",
         "/fbevents.js",
-        "/gtm.js",
         "/analytics.js",
         "/popunder",
         "/pop_under",
         "/clickunder",
         "/adclick",
         "/bannerad",
-        "/nativead",
         "/interstitial",
         "/adframe",
         "/adunit",
@@ -322,7 +293,7 @@ object PopupBlocker {
         "line"
     )
 
-    // 1x1 transparent PNG bytes so blocked image beacons don't render broken image icons
+    // 1x1 transparent PNG bytes so blocked ad images do not show broken icons
     private val transparentPng1x1 = byteArrayOf(
         0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
         0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
@@ -358,8 +329,8 @@ object PopupBlocker {
         val host = uri.host?.lowercase().orEmpty()
         if (host.isBlank()) return false
 
-        // Never block legitimate direct download files by path pattern
-        if (DownloadInterceptor.looksLikeDownloadUrl(url)) {
+        // Never block legitimate downloadable files
+        if (DownloadInterceptor.hasExplicitDownloadExtension(url)) {
             return if (isMainFrame) hostMatches(host, mainFrameBlockedHosts) else false
         }
 
@@ -376,32 +347,40 @@ object PopupBlocker {
     fun isExternalAppScheme(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
         val scheme = runCatching { Uri.parse(url).scheme?.lowercase() }.getOrNull() ?: return false
-        if (scheme == "http" || scheme == "https" || scheme == "about" || scheme == "blob" || scheme == "data" || scheme == "javascript") {
+        if (
+            scheme == "http" ||
+            scheme == "https" ||
+            scheme == "about" ||
+            scheme == "blob" ||
+            scheme == "data" ||
+            scheme == "javascript" ||
+            scheme == "turbodm"
+        ) {
             return false
         }
         return scheme in externalAppSchemes || scheme.isNotBlank()
     }
 
-    fun shouldBlockPopup(targetUrl: String?, currentPageUrl: String?): Boolean {
+    /**
+     * Only blocks truly unwanted popups (no user gesture, blank/javascript traps,
+     * external app hijacks, or known ad/popunder networks).
+     * Legitimate user-clicked links (even cross-origin CDNs or Google Sign-In)
+     * are allowed so download buttons always work!
+     */
+    fun shouldBlockPopup(
+        targetUrl: String?,
+        currentPageUrl: String?,
+        isUserGesture: Boolean = true
+    ): Boolean {
         if (targetUrl.isNullOrBlank()) return true
         val lower = targetUrl.lowercase()
         if (lower.startsWith("javascript:") || lower == "about:blank") return true
         if (isExternalAppScheme(targetUrl)) return true
         if (isAdOrTrackerUrl(targetUrl, isMainFrame = true)) return true
+        if (!isUserGesture) return true
 
-        // Allow direct downloadable links even if opened in a new tab
-        if (DownloadInterceptor.looksLikeDownloadUrl(targetUrl)) {
-            return false
-        }
-
-        // Allow same-origin popups for OAuth/logins or pagination
-        val targetHost = runCatching { Uri.parse(targetUrl).host?.lowercase() }.getOrNull()
-        val currentHost = runCatching { Uri.parse(currentPageUrl).host?.lowercase() }.getOrNull()
-        if (targetHost != null && currentHost != null && targetHost == currentHost) {
-            return false
-        }
-
-        return true
+        // Allow same-origin and legitimate user-initiated cross-origin links (CDN mirrors, OAuth, target=_blank)
+        return false
     }
 
     fun emptyBlockedResponse(): WebResourceResponse {
@@ -443,21 +422,32 @@ object PopupBlocker {
         }
     }
 
+    // Allows user-clicked window.open() download buttons while blocking ad/popunder traps
     const val ANTI_POPUP_JS = """
         (function() {
             if (window.__turbodmPopupGuardInstalled) return;
             window.__turbodmPopupGuardInstalled = true;
-            window.open = function(url) {
+            var origOpen = window.open;
+            var lastGestureAt = 0;
+            var badHosts = /(popads\.net|popcash\.net|propellerads\.com|adsterra\.com|exoclick\.com|clickadu\.com|hilltopads\.com|monetag\.com|onclkds\.com|onclickalgo\.com|ad-maven\.com|admaven\.com|highperformanceformat\.com|effectivegatecpm\.com|profitableratecpm\.com|deloplen\.com|dolohen\.com|alwingulla\.com)/i;
+
+            document.addEventListener('pointerdown', function() { lastGestureAt = Date.now(); }, true);
+            document.addEventListener('click', function() { lastGestureAt = Date.now(); }, true);
+            document.addEventListener('keydown', function() { lastGestureAt = Date.now(); }, true);
+
+            window.open = function(url, target, features) {
                 try {
-                    if (url && typeof url === 'string' && /^https?:\/\//i.test(url)) {
-                        var ext = /\.(apk|xapk|apks|zip|rar|7z|tar|gz|mp4|mkv|webm|mp3|flac|m4a|pdf|iso|exe|dmg)(\?|#|$)/i;
-                        if (ext.test(url)) {
-                            window.location.href = url;
-                        }
+                    var strUrl = (url && typeof url === 'string') ? url : '';
+                    if (strUrl && badHosts.test(strUrl)) {
+                        return null;
+                    }
+                    if (Date.now() - lastGestureAt > 2500) {
+                        return null;
                     }
                 } catch (e) {}
-                return null;
+                return origOpen ? origOpen.call(window, url, target, features) : null;
             };
+
             if (window.Notification && typeof window.Notification.requestPermission === 'function') {
                 window.Notification.requestPermission = function() {
                     return Promise.resolve('denied');
@@ -466,18 +456,16 @@ object PopupBlocker {
         })();
     """
 
+    // Lightweight CSS-only cosmetic ad hiding (zero DOM polling jank, never hides real modals)
     const val AD_SHIELD_JS = """
         (function() {
-            if (window.__turbodmAdShieldInstalled) return;
-            window.__turbodmAdShieldInstalled = true;
-
+            if (document.getElementById('__turbodm_cosmetic_css')) return;
             var cosmeticCss = [
                 'ins.adsbygoogle',
                 '[id^="google_ads_iframe"]',
                 '[id^="div-gpt-ad"]',
                 '[data-ad-slot]',
                 '[data-ad-client]',
-                '[data-adunit]',
                 '.adsbygoogle',
                 '.ad-banner',
                 '.ad-container',
@@ -498,75 +486,18 @@ object PopupBlocker {
                 'iframe[src*="exoclick"]',
                 'iframe[src*="propellerads"]',
                 'iframe[src*="popads"]',
-                'a[href*="popads.net"]',
-                'a[href*="adsterra.com"]',
-                'a[href*="propellerads.com"]',
                 '.sticky-ad',
                 '.floating-ad',
                 '.bottom-ad-banner'
             ].join(',') + ' { display: none !important; visibility: hidden !important; height: 0 !important; max-height: 0 !important; pointer-events: none !important; }';
 
-            function injectStyle() {
-                if (document.getElementById('__turbodm_cosmetic_css')) return;
-                var target = document.head || document.documentElement;
-                if (!target) return;
-                var style = document.createElement('style');
-                style.id = '__turbodm_cosmetic_css';
-                style.type = 'text/css';
-                style.appendChild(document.createTextNode(cosmeticCss));
-                target.appendChild(style);
-            }
-
-            function removeClickHijackOverlays() {
-                var vw = window.innerWidth || document.documentElement.clientWidth || 360;
-                var vh = window.innerHeight || document.documentElement.clientHeight || 640;
-                var nodes = document.querySelectorAll('div, a, section');
-                for (var i = 0; i < nodes.length; i++) {
-                    var el = nodes[i];
-                    if (el.id === '__turbodm_cosmetic_css') continue;
-                    var style = window.getComputedStyle(el);
-                    if (!style) continue;
-                    var pos = style.position;
-                    if (pos !== 'fixed' && pos !== 'absolute') continue;
-                    var z = parseInt(style.zIndex || '0', 10);
-                    if (isNaN(z) || z < 9999) continue;
-                    var rect = el.getBoundingClientRect();
-                    if (rect.width < vw * 0.75 || rect.height < vh * 0.75) continue;
-                    var opacity = parseFloat(style.opacity || '1');
-                    var bg = (style.backgroundColor || '').replace(/\s+/g, '').toLowerCase();
-                    var isTransparent = opacity <= 0.05 || bg === 'transparent' || bg === 'rgba(0,0,0,0)';
-                    if (isTransparent && el.querySelectorAll('video, input, textarea, form').length === 0) {
-                        el.style.setProperty('display', 'none', 'important');
-                        el.style.setProperty('pointer-events', 'none', 'important');
-                    }
-                }
-            }
-
-            injectStyle();
-            if (document.readyState !== 'loading') {
-                removeClickHijackOverlays();
-            } else {
-                document.addEventListener('DOMContentLoaded', function() {
-                    injectStyle();
-                    removeClickHijackOverlays();
-                }, { once: true });
-            }
-
-            var timer = null;
-            if (window.MutationObserver) {
-                var observer = new MutationObserver(function() {
-                    if (timer) return;
-                    timer = setTimeout(function() {
-                        timer = null;
-                        injectStyle();
-                        removeClickHijackOverlays();
-                    }, 600);
-                });
-                var root = document.documentElement;
-                if (root) {
-                    observer.observe(root, { childList: true, subtree: true });
-                }
-            }
+            var target = document.head || document.documentElement;
+            if (!target) return;
+            var style = document.createElement('style');
+            style.id = '__turbodm_cosmetic_css';
+            style.type = 'text/css';
+            style.appendChild(document.createTextNode(cosmeticCss));
+            target.appendChild(style);
         })();
     """
 }
