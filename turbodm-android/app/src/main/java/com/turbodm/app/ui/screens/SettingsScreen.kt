@@ -42,6 +42,8 @@ fun SettingsScreen(
     onWifiOnlyChange: (Boolean) -> Unit,
     onSpeedLimitChange: (Int) -> Unit,
     onPopupBlockerChange: (Boolean) -> Unit,
+    onAdBlockerChange: (Boolean) -> Unit,
+    onBlockExternalAppsChange: (Boolean) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -175,10 +177,29 @@ fun SettingsScreen(
 
             // Built-in Browser Section
             Text(
-                text = "Built-in Browser",
+                text = "Built-in Browser & Shield",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.primary
             )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Ad & tracker blocker", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = "Blocks ad networks, tracking scripts, and hides ad banners across websites.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = settings.adBlockerEnabled,
+                    onCheckedChange = onAdBlockerChange
+                )
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -196,6 +217,25 @@ fun SettingsScreen(
                 Switch(
                     checked = settings.popupBlockerEnabled,
                     onCheckedChange = onPopupBlockerChange
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Block external app redirects", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = "Stops sketchy sites from hijacking you into Play Store or external apps (intent://, market://).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = settings.blockExternalApps,
+                    onCheckedChange = onBlockExternalAppsChange
                 )
             }
 

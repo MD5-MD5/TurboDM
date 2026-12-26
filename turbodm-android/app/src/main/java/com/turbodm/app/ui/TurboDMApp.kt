@@ -36,7 +36,9 @@ fun TurboDMApp(viewModel: MainViewModel) {
     val downloads by viewModel.downloads.collectAsState()
     val bookmarks by viewModel.bookmarks.collectAsState()
     val capturedDownload by viewModel.capturedDownload.collectAsState()
+    val blockedAds by viewModel.blockedAdsCount.collectAsState()
     val blockedPopups by viewModel.blockedPopupsCount.collectAsState()
+    val blockedApps by viewModel.blockedAppsCount.collectAsState()
 
     val activeCount = downloads.count {
         it.task.status == DownloadStatus.DOWNLOADING ||
@@ -89,10 +91,19 @@ fun TurboDMApp(viewModel: MainViewModel) {
             ) {
                 BrowserScreen(
                     popupBlockerEnabled = settings.popupBlockerEnabled,
+                    adBlockerEnabled = settings.adBlockerEnabled,
+                    blockExternalApps = settings.blockExternalApps,
+                    blockedAdsCount = blockedAds,
                     blockedPopupsCount = blockedPopups,
+                    blockedAppsCount = blockedApps,
                     bookmarks = bookmarks,
                     onDownloadCaptured = viewModel::onDownloadCaptured,
+                    onAdBlocked = viewModel::incrementBlockedAd,
                     onPopupBlocked = viewModel::incrementBlockedPopup,
+                    onExternalAppBlocked = viewModel::incrementBlockedApp,
+                    onPopupBlockerChange = viewModel::setPopupBlockerEnabled,
+                    onAdBlockerChange = viewModel::setAdBlockerEnabled,
+                    onBlockExternalAppsChange = viewModel::setBlockExternalApps,
                     onToggleBookmark = viewModel::toggleBookmark,
                     onDeleteBookmark = viewModel::deleteBookmark,
                     onOpenSettings = viewModel::openSettings,
@@ -132,6 +143,8 @@ fun TurboDMApp(viewModel: MainViewModel) {
                         onWifiOnlyChange = viewModel::setWifiOnly,
                         onSpeedLimitChange = viewModel::setSpeedLimitKbPerSec,
                         onPopupBlockerChange = viewModel::setPopupBlockerEnabled,
+                        onAdBlockerChange = viewModel::setAdBlockerEnabled,
+                        onBlockExternalAppsChange = viewModel::setBlockExternalApps,
                         onThemeModeChange = viewModel::setThemeMode
                     )
                 }

@@ -245,3 +245,36 @@ test('every XML resource has a valid declaration and non-empty root element', ()
     assert.equal(lastClose, content.length - 1, `Trailing characters after root tag in ${rel}`);
   }
 });
+
+test('browser shield and WebView reliability fixes are present', () => {
+  const blocker = read('app/src/main/java/com/turbodm/app/browser/PopupBlocker.kt');
+  const interceptor = read('app/src/main/java/com/turbodm/app/browser/DownloadInterceptor.kt');
+  const browser = read('app/src/main/java/com/turbodm/app/ui/screens/BrowserScreen.kt');
+  const settings = read('app/src/main/java/com/turbodm/app/ui/screens/SettingsScreen.kt');
+  const viewModel = read('app/src/main/java/com/turbodm/app/ui/state/MainViewModel.kt');
+
+  assert.equal(blocker.includes('fun isAdOrTrackerUrl('), true);
+  assert.equal(blocker.includes('fun isExternalAppScheme('), true);
+  assert.equal(blocker.includes('fun emptyBlockedResponseForUrl('), true);
+  assert.equal(blocker.includes('const val AD_SHIELD_JS'), true);
+  assert.equal(blocker.includes('doubleclick.net'), true);
+  assert.equal(blocker.includes('intent'), true);
+
+  assert.equal(interceptor.includes('fun isHttpUrl('), true);
+  assert.equal(interceptor.includes('"/blob/"'), true);
+
+  assert.equal(browser.includes('onShowCustomView'), true);
+  assert.equal(browser.includes('onReceivedSslError'), true);
+  assert.equal(browser.includes('onReceivedError'), true);
+  assert.equal(browser.includes('onJsAlert'), true);
+  assert.equal(browser.includes('onShowFileChooser'), true);
+  assert.equal(browser.includes('cleanMobileUserAgent'), true);
+  assert.equal(browser.includes('TurboDM Shield'), true);
+  assert.equal(browser.includes('Desktop site'), true);
+
+  assert.equal(settings.includes('Ad & tracker blocker'), true);
+  assert.equal(settings.includes('Block external app redirects'), true);
+  assert.equal(viewModel.includes('_blockedAdsCount.update'), true);
+  assert.equal(viewModel.includes('_blockedAppsCount.update'), true);
+});
+

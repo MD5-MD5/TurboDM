@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 import com.turbodm.app.MainActivity
 import com.turbodm.app.R
 import com.turbodm.app.TurboDMApplication
+import com.turbodm.app.browser.DownloadInterceptor
 import com.turbodm.app.data.db.DownloadDao
 import com.turbodm.app.data.db.DownloadEntity
 import com.turbodm.app.data.db.DownloadWithChunks
@@ -152,6 +153,7 @@ class DownloadManager(
         fileName: String,
         connectionCount: Int
     ) {
+        if (!DownloadInterceptor.isHttpUrl(captured.url)) return
         scope.launch {
             val safeName = FilenameUtils.sanitize(fileName)
             val category = DownloadCategory.detect(safeName, captured.mimeType)

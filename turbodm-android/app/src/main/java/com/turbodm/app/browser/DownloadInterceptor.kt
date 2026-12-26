@@ -35,18 +35,47 @@ object DownloadInterceptor {
         "video/"
     )
 
-    fun looksLikeDownloadUrl(url: String?): Boolean {
+    private val htmlViewerPathSegments = listOf(
+        "/blob/",
+        "/tree/",
+        "/view/",
+        "/preview/",
+        "/watch/",
+        "/player/",
+        "/embed/"
+    )
+
+    fun isHttpUrl(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
         val scheme = uri.scheme?.lowercase().orEmpty()
-        if (scheme != "http" && scheme != "https") return false
-        val path = uri.lastPathSegment?.lowercase().orEmpty()
-        val ext = path.substringAfterLast('.', "")
-        if (ext in downloadableExtensions) return true
-        val lower = url.lowercase()
-        return lower.contains("download=1") ||
+        return scheme == "http" || scheme == "https"
+    }
+
+    fun looksLikeDownloadUrl(url: String?): Boolean {
+        if (!isHttpUrl(url)) return false
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        val lower = url.orEmpty().lowercase()
+
+        if (
+            lower.contains("download=1") ||
             lower.contains("response-content-disposition=attachment") ||
             lower.contains("dl=1")
+        ) {
+            return true
+        }
+
+        val pathLower = uri.path?.lowercase().orEmpty()
+        if (htmlViewerPathSegments.any { segment -> pathLower.contains(segment) }) {
+            return false
+        }
+        if (lower.contains("view=true") || lower.contains("raw=false")) {
+            return false
+        }
+
+        val lastSegment = uri.lastPathSegment?.lowercase().orEmpty()
+        val ext = lastSegment.substringAfterLast('.', "")
+        return ext in downloadableExtensions
     }
 
     fun isDownloadableMime(mimeType: String?): Boolean {

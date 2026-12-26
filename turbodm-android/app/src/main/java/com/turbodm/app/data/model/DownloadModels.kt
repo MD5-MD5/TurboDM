@@ -82,6 +82,8 @@ data class AppSettings(
     val wifiOnly: Boolean = false,
     val speedLimitKbPerSec: Int = 0,
     val popupBlockerEnabled: Boolean = true,
+    val adBlockerEnabled: Boolean = true,
+    val blockExternalApps: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.SYSTEM
 )
 

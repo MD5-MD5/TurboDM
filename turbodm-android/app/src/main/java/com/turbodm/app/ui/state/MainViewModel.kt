@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.turbodm.app.TurboDMApplication
+import com.turbodm.app.browser.DownloadInterceptor
 import com.turbodm.app.data.db.BookmarkEntity
 import com.turbodm.app.data.db.DownloadEntity
 import com.turbodm.app.data.db.DownloadWithChunks
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -55,8 +57,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _capturedDownload = MutableStateFlow<CapturedDownload?>(null)
     val capturedDownload: StateFlow<CapturedDownload?> = _capturedDownload.asStateFlow()
 
+    private val _blockedAdsCount = MutableStateFlow(0)
+    val blockedAdsCount: StateFlow<Int> = _blockedAdsCount.asStateFlow()
+
     private val _blockedPopupsCount = MutableStateFlow(0)
     val blockedPopupsCount: StateFlow<Int> = _blockedPopupsCount.asStateFlow()
+
+    private val _blockedAppsCount = MutableStateFlow(0)
+    val blockedAppsCount: StateFlow<Int> = _blockedAppsCount.asStateFlow()
 
     fun selectTab(index: Int) {
         _showSettings.value = false
@@ -71,11 +79,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _showSettings.value = false
     }
 
+    fun incrementBlockedAd() {
+        _blockedAdsCount.update { it + 1 }
+    }
+
     fun incrementBlockedPopup() {
-        _blockedPopupsCount.value += 1
+        _blockedPopupsCount.update { it + 1 }
+    }
+
+    fun incrementBlockedApp() {
+        _blockedAppsCount.update { it + 1 }
+    }
+
+    fun resetShieldCounts() {
+        _blockedAdsCount.value = 0
+        _blockedPopupsCount.value = 0
+        _blockedAppsCount.value = 0
     }
 
     fun onDownloadCaptured(captured: CapturedDownload) {
+        if (!DownloadInterceptor.isHttpUrl(captured.url)) {
+            Toast.makeText(
+                app,
+                "This page uses an internal blob/data link that cannot be accelerated directly.",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
         // Avoid duplicating dialog for the exact same active prompt URL
         if (_capturedDownload.value?.url == captured.url) return
         _capturedDownload.value = captured
@@ -186,6 +217,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setPopupBlockerEnabled(enabled: Boolean) {
         viewModelScope.launch { settingsRepo.setPopupBlockerEnabled(enabled) }
+    }
+
+    fun setAdBlockerEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setAdBlockerEnabled(enabled) }
+    }
+
+    fun setBlockExternalApps(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setBlockExternalApps(enabled) }
     }
 
     fun setThemeMode(mode: ThemeMode) {

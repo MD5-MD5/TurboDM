@@ -24,6 +24,8 @@ class SettingsRepository(private val context: Context) {
         val WIFI_ONLY = booleanPreferencesKey("wifi_only")
         val SPEED_LIMIT_KB = intPreferencesKey("speed_limit_kb")
         val POPUP_BLOCKER = booleanPreferencesKey("popup_blocker")
+        val AD_BLOCKER = booleanPreferencesKey("ad_blocker")
+        val BLOCK_EXTERNAL_APPS = booleanPreferencesKey("block_external_apps")
         val THEME_MODE = stringPreferencesKey("theme_mode")
     }
 
@@ -34,6 +36,8 @@ class SettingsRepository(private val context: Context) {
             wifiOnly = prefs[Keys.WIFI_ONLY] ?: false,
             speedLimitKbPerSec = (prefs[Keys.SPEED_LIMIT_KB] ?: 0).coerceAtLeast(0),
             popupBlockerEnabled = prefs[Keys.POPUP_BLOCKER] ?: true,
+            adBlockerEnabled = prefs[Keys.AD_BLOCKER] ?: true,
+            blockExternalApps = prefs[Keys.BLOCK_EXTERNAL_APPS] ?: true,
             themeMode = ThemeMode.fromName(prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name)
         )
     }
@@ -58,6 +62,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setPopupBlockerEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.POPUP_BLOCKER] = enabled }
+    }
+
+    suspend fun setAdBlockerEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AD_BLOCKER] = enabled }
+    }
+
+    suspend fun setBlockExternalApps(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.BLOCK_EXTERNAL_APPS] = enabled }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
