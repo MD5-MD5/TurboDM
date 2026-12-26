@@ -1,0 +1,85 @@
+name: Build TurboDM APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Assemble Debug APK & Publish Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Temurin JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+          cache-read-only: false
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --stacktrace --no-daemon
+
+      - name: Prepare Release APK Artifacts
+        id: prepare_apk
+        shell: bash
+        run: |
+          SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$SRC_APK" ]; then
+            echo "Expected APK not found at $SRC_APK"
+            exit 1
+          fi
+          mkdir -p release-output
+          VERSION_TAG="v1.0.${{ github.run_number }}"
+          APK_NAME="TurboDM-${VERSION_TAG}-debug.apk"
+          cp "$SRC_APK" "release-output/${APK_NAME}"
+          cp "$SRC_APK" "release-output/TurboDM-latest.apk"
+          echo "version_tag=${VERSION_TAG}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          ls -lh release-output/
+
+      - name: Upload APK as Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TurboDM-APK-${{ steps.prepare_apk.outputs.version_tag }}
+          path: release-output/${{ steps.prepare_apk.outputs.apk_name }}
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.prepare_apk.outputs.version_tag }}
+          name: TurboDM ${{ steps.prepare_apk.outputs.version_tag }}
+          body: |
+            Automated debug APK build for **TurboDM** (commit `${{ github.sha }}`).
+
+            ### Install on Android
+            1. Tap **${{ steps.prepare_apk.outputs.apk_name }}** below to download onto your phone.
+            2. Open the downloaded file and allow installing unknown apps if prompted.
+            3. Grant notification permission on Android 13+ so live download speed & Pause/Cancel controls appear in the status bar.
+
+            ### Highlights
+            - Built-in mini browser with popup/redirect blocker & 100% automatic download capture
+            - Up to 32 parallel byte-range connections with Room-persisted Pause/Resume
+            - Auto-sorted saves into `Downloads/TurboDM/{Videos,Music,APKs,Documents,Archives,Other}`
+          draft: false
+          prerelease: false
+          make_latest: true
+          files: |
+            release-output/${{ steps.prepare_apk.outputs.apk_name }}
+            release-output/TurboDM-latest.apk

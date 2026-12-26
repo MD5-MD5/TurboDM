@@ -1,0 +1,6 @@
+{
+  "name": "TurboDM Android Studio & Project Hub",
+  "description": "Complete native Kotlin & Jetpack Compose multi-connection download accelerator project with automated GitHub Actions APK builds, interactive simulator, and full source exporter.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

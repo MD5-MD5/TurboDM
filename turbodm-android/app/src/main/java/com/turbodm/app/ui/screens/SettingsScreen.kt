@@ -1,0 +1,226 @@
+package com.turbodm.app.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.turbodm.app.data.model.AppSettings
+import com.turbodm.app.data.model.ThemeMode
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun SettingsScreen(
+    settings: AppSettings,
+    onBack: () -> Unit,
+    onDefaultConnectionsChange: (Int) -> Unit,
+    onMaxSimultaneousChange: (Int) -> Unit,
+    onWifiOnlyChange: (Boolean) -> Unit,
+    onSpeedLimitChange: (Int) -> Unit,
+    onPopupBlockerChange: (Boolean) -> Unit,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier.fillMaxSize()) {
+        TopAppBar(
+            title = { Text("Settings") },
+            navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                }
+            },
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.surface
+            )
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            // Download Acceleration Section
+            Text(
+                text = "Download Engine",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Default connections", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = "${settings.defaultConnections} threads",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Slider(
+                    value = settings.defaultConnections.toFloat(),
+                    onValueChange = { onDefaultConnectionsChange(it.roundToInt().coerceIn(1, 32)) },
+                    valueRange = 1f..32f,
+                    steps = 30
+                )
+                Text(
+                    text = "Used as the default parallel byte-range thread count for new downloads (1–32).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Max simultaneous downloads", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = "${settings.maxSimultaneousDownloads} active",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Slider(
+                    value = settings.maxSimultaneousDownloads.toFloat(),
+                    onValueChange = { onMaxSimultaneousChange(it.roundToInt().coerceIn(1, 5)) },
+                    valueRange = 1f..5f,
+                    steps = 3
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Wi-Fi only mode", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = "Pause downloads automatically on mobile data and resume when back on Wi-Fi.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = settings.wifiOnly,
+                    onCheckedChange = onWifiOnlyChange
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Speed limiter", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = if (settings.speedLimitKbPerSec == 0) {
+                            "Unlimited"
+                        } else if (settings.speedLimitKbPerSec >= 1024) {
+                            "${settings.speedLimitKbPerSec / 1024} MB/s"
+                        } else {
+                            "${settings.speedLimitKbPerSec} KB/s"
+                        },
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                val presets = listOf(0 to "Off", 512 to "512 KB/s", 2048 to "2 MB/s", 5120 to "5 MB/s", 10240 to "10 MB/s")
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    presets.forEach { (limitKb, label) ->
+                        FilterChip(
+                            selected = settings.speedLimitKbPerSec == limitKb,
+                            onClick = { onSpeedLimitChange(limitKb) },
+                            label = { Text(label, maxLines = 1, style = MaterialTheme.typography.bodySmall) }
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Built-in Browser Section
+            Text(
+                text = "Built-in Browser",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Popup & redirect blocker", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = "Blocks unwanted ad popups and redirect traps while permitting real file downloads.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = settings.popupBlockerEnabled,
+                    onCheckedChange = onPopupBlockerChange
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Appearance Section
+            Text(
+                text = "Appearance",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ThemeMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = settings.themeMode == mode,
+                        onClick = { onThemeModeChange(mode) },
+                        label = { Text(mode.label, maxLines = 1) }
+                    )
+                }
+            }
+        }
+    }
+}

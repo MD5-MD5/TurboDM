@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TurboDM</string>
+    <string name="notification_channel_downloads">Active Downloads</string>
+    <string name="notification_channel_downloads_desc">Shows live speed, progress, and controls for active downloads.</string>
+    <string name="notification_channel_completed">Completed Downloads</string>
+    <string name="notification_channel_completed_desc">Notifies when a file finishes downloading into Downloads/TurboDM.</string>
+    <string name="action_pause_all">Pause All</string>
+    <string name="action_cancel_all">Cancel</string>
+</resources>
