@@ -19,26 +19,51 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      - name: Detect Android Project Directory
+        id: detect_dir
+        shell: bash
+        run: |
+          if [ -f "settings.gradle.kts" ]; then
+            PROJECT_DIR="."
+          elif [ -f "turbodm-android/settings.gradle.kts" ]; then
+            PROJECT_DIR="turbodm-android"
+          else
+            echo "ERROR: Could not find settings.gradle.kts at repo root or in turbodm-android/."
+            ls -la
+            exit 1
+          fi
+          echo "project_dir=${PROJECT_DIR}" >> "$GITHUB_OUTPUT"
+          echo "Using Android project directory: ${PROJECT_DIR}"
+
       - name: Set up Temurin JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Set up Android SDK 35
+        uses: android-actions/setup-android@v4
+        with:
+          packages: |
+            platforms;android-35
+            build-tools;35.0.0
+            platform-tools
+
       - name: Set up Gradle 8.11.1
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-          cache-read-only: false
+          cache-disabled: true
 
       - name: Build Debug APK
+        working-directory: ${{ steps.detect_dir.outputs.project_dir }}
         run: gradle assembleDebug --stacktrace --no-daemon
 
       - name: Prepare Release APK Artifacts
         id: prepare_apk
         shell: bash
         run: |
-          SRC_APK="app/build/outputs/apk/debug/app-debug.apk"
+          SRC_APK="${{ steps.detect_dir.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk"
           if [ ! -f "$SRC_APK" ]; then
             echo "Expected APK not found at $SRC_APK"
             exit 1
@@ -79,7 +104,7 @@ jobs:
             - Auto-sorted saves into `Downloads/TurboDM/{Videos,Music,APKs,Documents,Archives,Other}`
           draft: false
           prerelease: false
-          make_latest: true
+          make_latest: 'true'
           files: |
             release-output/${{ steps.prepare_apk.outputs.apk_name }}
             release-output/TurboDM-latest.apk
