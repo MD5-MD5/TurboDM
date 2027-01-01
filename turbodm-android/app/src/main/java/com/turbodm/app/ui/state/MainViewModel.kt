@@ -283,6 +283,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             CookieManager.getInstance().removeAllCookies(null)
             CookieManager.getInstance().flush()
         }
+        com.turbodm.app.browser.GeckoRuntimeManager.clearAllSiteData(app)
         if (clearHistoryToo) {
             viewModelScope.launch { dao.clearHistory() }
         }
@@ -308,6 +309,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             cookieManager.flush()
         }
+        com.turbodm.app.browser.GeckoRuntimeManager.clearHostSiteData(app, clean)
         viewModelScope.launch { dao.deleteHistoryForHost(clean) }
         _snackbarEvents.tryEmit(UiSnackbarEvent("Cleared data for $clean"))
     }

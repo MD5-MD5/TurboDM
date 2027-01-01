@@ -23,6 +23,10 @@ android {
         versionCode = envVersionCode
         versionName = envVersionName
 
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
+
         vectorDrawables {
             useSupportLibrary = true
         }
@@ -115,6 +119,7 @@ dependencies {
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.ui)
     implementation(libs.androidx.browser)
+    implementation(libs.mozilla.geckoview)
 
     debugImplementation(libs.androidx.ui.tooling)
 }

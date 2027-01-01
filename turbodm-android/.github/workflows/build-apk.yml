@@ -126,18 +126,17 @@ jobs:
           body: |
             Automated APK build for **TurboDM 2.0** (branch `${{ github.ref_name }}`, commit `${{ github.sha }}`).
 
-            ### What's New in 2.0
-            - **Obsidian + Volt design system** with 4 calm destinations: **Now**, **Browse**, **Library**, **You**
-            - **Now**: live tabular speed hero, 1:1 parallel strand meter from real chunks, 60s sparkline, separate **Needs Attention** section for failed downloads
-            - **Browse**: scroll-hiding omnibox with clean host display, floating **Grab** chip, 2-column visual Tabs grid with snapshots & **Private** lane, omnibox autocomplete, per-site Desktop mode, tab & history persistence
-            - **Grab**: Eco (4) / Balanced (16) / Turbo (32) presets, collapsible Details, single **Accelerate** action, non-blocking snackbar with **View**
-            - **Library**: category filters, search/sort, honest size/duration/avg-speed receipts, built-in **Media3 ExoPlayer** for videos & audio, disk-aware Delete confirm
-            - **Android Share target** (`ACTION_SEND` / `ACTION_VIEW`), **in-app GitHub Releases update checker**, non-destructive Room migration `v1 → v2`, dynamic `versionCode`, and cached persistent signing keystore
+            ### What's New in 2.0 (Mozilla GeckoView 162)
+            - **Embedded Mozilla GeckoView 162 engine**: a standalone-grade Firefox browser runs 100% inside TurboDM — no Share-link step or external browser switching
+            - **Automatic Download Capture**: every download click/response is intercepted automatically via GeckoView (`onExternalResponse`) after redirects/Cloudflare complete and opens straight in TurboDM's 32-strand **Grab** sheet
+            - **Long-press Grab**: long-press any link, video, audio, or image for **Grab with TurboDM**, **Open in new tab**, **Open in private tab**, **Copy**, or **Share**
+            - **Chrome/Brave-style Tabs & Real Private Mode**: single `GeckoView` engine with instant `GeckoSession` tab switching, live page snapshots, swipe-to-close with **Undo**, isolated Private lane, and persistent normal tabs
+            - **Obsidian + Volt design system**: 4 destinations (**Now**, **Browse**, **Library**, **You**), non-collapsing Omnibox editor, Mozilla Enhanced Tracking Protection (`STRICT`), per-site Desktop mode, Find-in-page, `<select>` dropdowns & file uploads, Media3 player, and persistent signing keystore
 
             ### Install on Android
-            1. Tap **${{ steps.prepare_apk.outputs.apk_name }}** below to download.
-            2. Open and install (allow unknown apps if prompted).
-            3. Note: If upgrading from `v1.0.5` (which had an uncached debug signing key), Android may require one final clean uninstall before 2.0+ updates install smoothly in place.
+            1. Tap **${{ steps.prepare_apk.outputs.apk_name }}** below to download (`arm64-v8a` build with embedded GeckoView engine).
+            2. Open and install (updates cleanly in place over `v2.0.6+` builds).
+            3. Note: If upgrading from `v1.0.5`, Android may require one final clean uninstall before 2.0+ updates install smoothly in place.
           draft: false
           prerelease: ${{ steps.prepare_apk.outputs.is_prerelease }}
           make_latest: ${{ steps.prepare_apk.outputs.is_prerelease == 'false' }}
