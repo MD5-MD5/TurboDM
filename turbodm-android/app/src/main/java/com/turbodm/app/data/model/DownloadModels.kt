@@ -53,14 +53,49 @@ enum class DownloadCategory(val label: String, val folderName: String) {
 
 enum class ThemeMode(val label: String) {
     SYSTEM("System"),
-    LIGHT("Light"),
     DARK("Dark"),
-    AMOLED("AMOLED");
+    AMOLED("AMOLED"),
+    LIGHT("Light");
 
     companion object {
         fun fromName(value: String): ThemeMode {
-            return entries.firstOrNull { it.name == value } ?: SYSTEM
+            return entries.firstOrNull { it.name == value } ?: DARK
         }
+    }
+}
+
+enum class SearchEngine(val label: String, val searchUrlPrefix: String) {
+    GOOGLE("Google", "https://www.google.com/search?q="),
+    DUCKDUCKGO("DuckDuckGo", "https://duckduckgo.com/?q="),
+    BRAVE("Brave", "https://search.brave.com/search?q="),
+    BING("Bing", "https://www.bing.com/search?q=");
+
+    companion object {
+        fun fromName(value: String): SearchEngine {
+            return entries.firstOrNull { it.name == value } ?: GOOGLE
+        }
+    }
+}
+
+enum class DefaultLaunchTab(val label: String, val subtitle: String) {
+    SMART("Smart", "Now if downloading, else Browse"),
+    NOW("Now", "Always open active downloads"),
+    BROWSE("Browse", "Always open browser");
+
+    companion object {
+        fun fromName(value: String): DefaultLaunchTab {
+            return entries.firstOrNull { it.name == value } ?: SMART
+        }
+    }
+}
+
+enum class SpeedPreset(val label: String, val strands: Int, val subtitle: String) {
+    ECO("Eco", 4, "Light battery & data"),
+    BALANCED("Balanced", 16, "Fast & reliable"),
+    TURBO("Turbo", 32, "Max strands");
+
+    companion object {
+        fun fromStrands(count: Int): SpeedPreset? = entries.firstOrNull { it.strands == count }
     }
 }
 
@@ -84,7 +119,10 @@ data class AppSettings(
     val popupBlockerEnabled: Boolean = true,
     val adBlockerEnabled: Boolean = true,
     val blockExternalApps: Boolean = true,
-    val themeMode: ThemeMode = ThemeMode.SYSTEM
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    val searchEngine: SearchEngine = SearchEngine.GOOGLE,
+    val launchTab: DefaultLaunchTab = DefaultLaunchTab.SMART,
+    val desktopHosts: Set<String> = emptySet()
 )
 
 data class ProbeResult(
@@ -93,4 +131,12 @@ data class ProbeResult(
     val supportsRanges: Boolean,
     val mimeType: String?,
     val suggestedFileName: String?
+)
+
+data class UpdateInfo(
+    val latestTag: String,
+    val releaseUrl: String,
+    val apkUrl: String?,
+    val hasUpdate: Boolean,
+    val releaseNotes: String = ""
 )

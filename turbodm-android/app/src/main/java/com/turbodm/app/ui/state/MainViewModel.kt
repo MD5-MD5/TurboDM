@@ -13,17 +13,41 @@ import com.turbodm.app.browser.DownloadInterceptor
 import com.turbodm.app.data.db.BookmarkEntity
 import com.turbodm.app.data.db.DownloadEntity
 import com.turbodm.app.data.db.DownloadWithChunks
+import com.turbodm.app.data.db.HistoryEntity
+import com.turbodm.app.data.db.SavedTabEntity
 import com.turbodm.app.data.model.AppSettings
 import com.turbodm.app.data.model.CapturedDownload
+import com.turbodm.app.data.model.DefaultLaunchTab
+import com.turbodm.app.data.model.DownloadStatus
+import com.turbodm.app.data.model.SearchEngine
 import com.turbodm.app.data.model.ThemeMode
+import com.turbodm.app.data.model.UpdateInfo
 import com.turbodm.app.engine.FilenameUtils
+import com.turbodm.app.engine.UpdateChecker
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+data class UiSnackbarEvent(
+    val message: String,
+    val actionLabel: String? = null,
+    val targetTab: Int? = null
+)
+
+data class UpdateCheckState(
+    val isChecking: Boolean = false,
+    val info: UpdateInfo? = null,
+    val error: String? = null
+)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -53,14 +77,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = emptyList()
     )
 
-    private val _selectedTab = MutableStateFlow(0)
-    val selectedTab: StateFlow<Int> = _selectedTab.asStateFlow()
+    val history: StateFlow<List<HistoryEntity>> = dao.observeHistory().stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyList()
+    )
 
-    private val _showSettings = MutableStateFlow(false)
-    val showSettings: StateFlow<Boolean> = _showSettings.asStateFlow()
+    private val _selectedTab = MutableStateFlow(TAB_BROWSE)
+    val selectedTab: StateFlow<Int> = _selectedTab.asStateFlow()
 
     private val _showAddUrlDialog = MutableStateFlow(false)
     val showAddUrlDialog: StateFlow<Boolean> = _showAddUrlDialog.asStateFlow()
+
+    private val _addUrlPrefill = MutableStateFlow("")
+    val addUrlPrefill: StateFlow<String> = _addUrlPrefill.asStateFlow()
 
     private val _pendingBrowserUrl = MutableStateFlow<String?>(null)
     val pendingBrowserUrl: StateFlow<String?> = _pendingBrowserUrl.asStateFlow()
@@ -77,29 +107,97 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _blockedAppsCount = MutableStateFlow(0)
     val blockedAppsCount: StateFlow<Int> = _blockedAppsCount.asStateFlow()
 
+    private val _speedHistory = MutableStateFlow<Map<Long, List<Long>>>(emptyMap())
+    val speedHistory: StateFlow<Map<Long, List<Long>>> = _speedHistory.asStateFlow()
+
+    private val _aggregateSpeedHistory = MutableStateFlow<List<Long>>(emptyList())
+    val aggregateSpeedHistory: StateFlow<List<Long>> = _aggregateSpeedHistory.asStateFlow()
+
+    private val _mediaPlayerTask = MutableStateFlow<DownloadEntity?>(null)
+    val mediaPlayerTask: StateFlow<DownloadEntity?> = _mediaPlayerTask.asStateFlow()
+
+    private val _updateState = MutableStateFlow(UpdateCheckState())
+    val updateState: StateFlow<UpdateCheckState> = _updateState.asStateFlow()
+
+    private val _snackbarEvents = MutableSharedFlow<UiSnackbarEvent>(extraBufferCapacity = 8)
+    val snackbarEvents: SharedFlow<UiSnackbarEvent> = _snackbarEvents.asSharedFlow()
+
+    init {
+        viewModelScope.launch {
+            val currentSettings = settingsRepo.currentSettings()
+            val initialDownloads = downloadManager.downloadsFlow.first()
+            val hasMoving = initialDownloads.any {
+                it.task.status == DownloadStatus.DOWNLOADING ||
+                    it.task.status == DownloadStatus.PROBING ||
+                    it.task.status == DownloadStatus.QUEUED
+            }
+            _selectedTab.value = when (currentSettings.launchTab) {
+                DefaultLaunchTab.NOW -> TAB_NOW
+                DefaultLaunchTab.BROWSE -> TAB_BROWSE
+                DefaultLaunchTab.SMART -> if (hasMoving) TAB_NOW else TAB_BROWSE
+            }
+        }
+
+        // Sample real download speeds once per second for the 60s Telemetry sparkline
+        viewModelScope.launch {
+            while (true) {
+                delay(1_000L)
+                val current = downloads.value
+                val active = current.filter {
+                    it.task.status == DownloadStatus.DOWNLOADING || it.task.status == DownloadStatus.PROBING
+                }
+                if (active.isNotEmpty()) {
+                    _speedHistory.update { prev ->
+                        val next = prev.toMutableMap()
+                        active.forEach { item ->
+                            val list = (next[item.task.id].orEmpty() + item.task.speedBytesPerSec).takeLast(60)
+                            next[item.task.id] = list
+                        }
+                        val validIds = current.mapTo(mutableSetOf()) { it.task.id }
+                        next.keys.retainAll(validIds)
+                        next
+                    }
+                    val total = active.sumOf { it.task.speedBytesPerSec }
+                    _aggregateSpeedHistory.update { (it + total).takeLast(60) }
+                } else if (_aggregateSpeedHistory.value.isNotEmpty() && _aggregateSpeedHistory.value.last() != 0L) {
+                    _aggregateSpeedHistory.update { (it + 0L).takeLast(60) }
+                }
+            }
+        }
+    }
+
     fun selectTab(index: Int) {
-        _showSettings.value = false
-        _selectedTab.value = index.coerceIn(0, 1)
+        _selectedTab.value = index.coerceIn(TAB_NOW, TAB_YOU)
     }
 
-    fun openSettings() {
-        _showSettings.value = true
-    }
-
-    fun closeSettings() {
-        _showSettings.value = false
-    }
-
-    fun openAddUrlDialog() {
+    fun openAddUrlDialog(prefill: String = "") {
+        _addUrlPrefill.value = prefill
         _showAddUrlDialog.value = true
     }
 
     fun dismissAddUrlDialog() {
         _showAddUrlDialog.value = false
+        _addUrlPrefill.value = ""
+    }
+
+    fun handleExternalUrl(url: String) {
+        if (!DownloadInterceptor.isHttpUrl(url)) return
+        // Open in browser or prompt download depending on URL extension
+        val lower = url.substringBefore('?').lowercase()
+        val isDirectFile = listOf(
+            ".mp4", ".mkv", ".webm", ".mp3", ".m4a", ".flac",
+            ".apk", ".xapk", ".zip", ".rar", ".7z", ".tar", ".gz", ".iso", ".pdf", ".epub"
+        ).any { lower.endsWith(it) }
+        if (isDirectFile) {
+            submitManualUrl(url, customFileName = null, referer = null)
+        } else {
+            openUrlInBrowser(url)
+        }
     }
 
     fun submitManualUrl(url: String, customFileName: String?, referer: String?) {
         _showAddUrlDialog.value = false
+        _addUrlPrefill.value = ""
         if (!DownloadInterceptor.isHttpUrl(url)) {
             Toast.makeText(app, "Invalid download URL", Toast.LENGTH_SHORT).show()
             return
@@ -124,8 +222,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openUrlInBrowser(url: String) {
         _capturedDownload.value = null
-        _showSettings.value = false
-        _selectedTab.value = 0
+        _selectedTab.value = TAB_BROWSE
         _pendingBrowserUrl.value = url
     }
 
@@ -137,41 +234,120 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val ok = adBlockEngine.updateFilterLists()
             val rules = adBlockEngine.stats.value.ruleCount
-            Toast.makeText(
-                app,
-                if (ok) "AdBlock filters updated ($rules rules)" else "Failed to update filters — using built-in list",
-                Toast.LENGTH_SHORT
-            ).show()
+            _snackbarEvents.tryEmit(
+                UiSnackbarEvent(
+                    if (ok) "Shield filters updated ($rules rules)"
+                    else "Update failed — using starter list"
+                )
+            )
         }
     }
 
-    fun incrementBlockedAd() {
-        _blockedAdsCount.update { it + 1 }
+    fun checkForAppUpdates() {
+        if (_updateState.value.isChecking) return
+        _updateState.value = UpdateCheckState(isChecking = true)
+        viewModelScope.launch {
+            val result = UpdateChecker.checkLatestRelease()
+            result.onSuccess { info ->
+                _updateState.value = UpdateCheckState(isChecking = false, info = info)
+                _snackbarEvents.tryEmit(
+                    UiSnackbarEvent(
+                        if (info.hasUpdate) "Update available: ${info.latestTag}"
+                        else "You're on the latest version"
+                    )
+                )
+            }.onFailure { err ->
+                _updateState.value = UpdateCheckState(
+                    isChecking = false,
+                    error = err.message ?: "Unable to check updates"
+                )
+            }
+        }
     }
 
-    fun incrementBlockedPopup() {
-        _blockedPopupsCount.update { it + 1 }
+    fun openReleaseUrl(url: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(intent)
+        }
     }
 
-    fun incrementBlockedApp() {
-        _blockedAppsCount.update { it + 1 }
-    }
+    fun incrementBlockedAd() = _blockedAdsCount.update { it + 1 }
+    fun incrementBlockedPopup() = _blockedPopupsCount.update { it + 1 }
+    fun incrementBlockedApp() = _blockedAppsCount.update { it + 1 }
 
-    fun clearBrowsingData() {
+    fun clearAllBrowsingData(clearHistoryToo: Boolean = true) {
         runCatching {
             CookieManager.getInstance().removeAllCookies(null)
             CookieManager.getInstance().flush()
         }
-        Toast.makeText(app, "Cookies and cache cleared", Toast.LENGTH_SHORT).show()
+        if (clearHistoryToo) {
+            viewModelScope.launch { dao.clearHistory() }
+        }
+        _snackbarEvents.tryEmit(UiSnackbarEvent("Cookies, cache & history cleared"))
+    }
+
+    fun clearSiteData(host: String) {
+        val clean = host.trim().lowercase()
+        if (clean.isBlank()) return
+        runCatching {
+            val cookieManager = CookieManager.getInstance()
+            val origins = listOf("https://$clean", "http://$clean")
+            origins.forEach { origin ->
+                val raw = cookieManager.getCookie(origin)
+                if (!raw.isNullOrBlank()) {
+                    raw.split(';').forEach { cookie ->
+                        val name = cookie.substringBefore('=').trim()
+                        if (name.isNotEmpty()) {
+                            cookieManager.setCookie(origin, "$name=; Max-Age=0; path=/")
+                        }
+                    }
+                }
+            }
+            cookieManager.flush()
+        }
+        viewModelScope.launch { dao.deleteHistoryForHost(clean) }
+        _snackbarEvents.tryEmit(UiSnackbarEvent("Cleared data for $clean"))
+    }
+
+    fun recordHistory(title: String, url: String) {
+        if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return
+        val host = runCatching { Uri.parse(url).host }.getOrNull().orEmpty()
+        if (host.isBlank()) return
+        viewModelScope.launch {
+            dao.upsertHistory(
+                HistoryEntity(
+                    title = title.ifBlank { host },
+                    url = url,
+                    host = host.lowercase(),
+                    visitedAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch {
+            dao.clearHistory()
+            _snackbarEvents.tryEmit(UiSnackbarEvent("History cleared"))
+        }
+    }
+
+    suspend fun loadSavedTabs(): List<SavedTabEntity> = dao.getSavedTabs()
+
+    fun persistTabs(tabs: List<SavedTabEntity>) {
+        viewModelScope.launch {
+            dao.replaceSavedTabs(tabs)
+        }
     }
 
     fun onDownloadCaptured(captured: CapturedDownload) {
         if (!DownloadInterceptor.isHttpUrl(captured.url)) {
-            Toast.makeText(
-                app,
-                "This page uses an internal blob/data link that cannot be accelerated directly.",
-                Toast.LENGTH_SHORT
-            ).show()
+            _snackbarEvents.tryEmit(
+                UiSnackbarEvent("Blob/data links can't be accelerated directly.")
+            )
             return
         }
 
@@ -208,26 +384,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             fileName = fileName,
             connectionCount = connectionCount
         )
-        _selectedTab.value = 1
-        Toast.makeText(
-            app,
-            if (downloadManager.isWifiOnlyBlocked()) "Queued (waiting for Wi-Fi)" else "Download started",
-            Toast.LENGTH_SHORT
-        ).show()
+        // Never yank the user out of the browser — notify with a non-blocking View action!
+        val waitingForWifi = downloadManager.isWifiOnlyBlocked()
+        _snackbarEvents.tryEmit(
+            UiSnackbarEvent(
+                message = if (waitingForWifi) "Queued for Wi-Fi · $fileName" else "Started · $fileName",
+                actionLabel = "View",
+                targetTab = TAB_NOW
+            )
+        )
     }
 
     fun pauseDownload(id: Long) = downloadManager.pauseDownload(id)
     fun resumeDownload(id: Long) = downloadManager.resumeDownload(id)
     fun cancelDownload(id: Long) = downloadManager.cancelDownload(id)
-    fun deleteDownload(id: Long, deleteFileFromDisk: Boolean = false) =
+    fun deleteDownload(id: Long, deleteFileFromDisk: Boolean) {
         downloadManager.deleteDownload(id, deleteFileFromDisk)
+        _snackbarEvents.tryEmit(
+            UiSnackbarEvent(if (deleteFileFromDisk) "Removed & deleted from device" else "Removed from list")
+        )
+    }
     fun pauseAll() = downloadManager.pauseAll()
     fun clearCompleted() = downloadManager.clearCompleted()
+
+    fun openMediaPlayer(task: DownloadEntity) {
+        _mediaPlayerTask.value = task
+    }
+
+    fun dismissMediaPlayer() {
+        _mediaPlayerTask.value = null
+    }
 
     fun openCompletedFile(task: DownloadEntity) {
         val uriString = task.savedUri
         if (uriString.isNullOrBlank()) {
-            Toast.makeText(app, "File path is unavailable", Toast.LENGTH_SHORT).show()
+            _snackbarEvents.tryEmit(UiSnackbarEvent("File path is unavailable"))
             return
         }
         val uri = Uri.parse(uriString)
@@ -238,8 +429,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         runCatching {
             app.startActivity(intent)
         }.onFailure {
-            Toast.makeText(app, "No app found to open ${task.fileName}", Toast.LENGTH_SHORT).show()
+            _snackbarEvents.tryEmit(UiSnackbarEvent("No app found to open ${task.fileName}"))
         }
+    }
+
+    fun shareCompletedFile(task: DownloadEntity) {
+        val uriString = task.savedUri ?: return
+        val uri = Uri.parse(uriString)
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = task.mimeType ?: "*/*"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching {
+            app.startActivity(
+                Intent.createChooser(share, "Share ${task.fileName}")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
+    fun showMessage(message: String) {
+        _snackbarEvents.tryEmit(UiSnackbarEvent(message))
     }
 
     fun toggleBookmark(title: String, url: String) {
@@ -248,7 +459,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val exists = dao.countBookmarkByUrl(url) > 0
             if (exists) {
                 dao.deleteBookmarkByUrl(url)
-                Toast.makeText(app, "Bookmark removed", Toast.LENGTH_SHORT).show()
+                _snackbarEvents.tryEmit(UiSnackbarEvent("Bookmark removed"))
             } else {
                 dao.insertBookmark(
                     BookmarkEntity(
@@ -257,7 +468,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         createdAt = System.currentTimeMillis()
                     )
                 )
-                Toast.makeText(app, "Bookmark saved", Toast.LENGTH_SHORT).show()
+                _snackbarEvents.tryEmit(UiSnackbarEvent("Saved to bookmarks"))
             }
         }
     }
@@ -296,5 +507,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { settingsRepo.setThemeMode(mode) }
+    }
+
+    fun setSearchEngine(engine: SearchEngine) {
+        viewModelScope.launch { settingsRepo.setSearchEngine(engine) }
+    }
+
+    fun setLaunchTab(tab: DefaultLaunchTab) {
+        viewModelScope.launch { settingsRepo.setLaunchTab(tab) }
+    }
+
+    fun setHostDesktopMode(host: String, enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setHostDesktopMode(host, enabled) }
+    }
+
+    fun clearDesktopHosts() {
+        viewModelScope.launch {
+            settingsRepo.clearDesktopHosts()
+            _snackbarEvents.tryEmit(UiSnackbarEvent("Reset per-site desktop preferences"))
+        }
+    }
+
+    companion object {
+        const val TAB_NOW = 0
+        const val TAB_BROWSE = 1
+        const val TAB_LIBRARY = 2
+        const val TAB_YOU = 3
     }
 }
