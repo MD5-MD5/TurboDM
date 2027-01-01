@@ -7,8 +7,11 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.turbodm.app.data.model.AppSettings
+import com.turbodm.app.data.model.DefaultLaunchTab
+import com.turbodm.app.data.model.SearchEngine
 import com.turbodm.app.data.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -27,6 +30,9 @@ class SettingsRepository(private val context: Context) {
         val AD_BLOCKER = booleanPreferencesKey("ad_blocker")
         val BLOCK_EXTERNAL_APPS = booleanPreferencesKey("block_external_apps")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val SEARCH_ENGINE = stringPreferencesKey("search_engine")
+        val LAUNCH_TAB = stringPreferencesKey("launch_tab")
+        val DESKTOP_HOSTS = stringSetPreferencesKey("desktop_hosts")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -38,7 +44,10 @@ class SettingsRepository(private val context: Context) {
             popupBlockerEnabled = prefs[Keys.POPUP_BLOCKER] ?: true,
             adBlockerEnabled = prefs[Keys.AD_BLOCKER] ?: true,
             blockExternalApps = prefs[Keys.BLOCK_EXTERNAL_APPS] ?: true,
-            themeMode = ThemeMode.fromName(prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name)
+            themeMode = ThemeMode.fromName(prefs[Keys.THEME_MODE] ?: ThemeMode.DARK.name),
+            searchEngine = SearchEngine.fromName(prefs[Keys.SEARCH_ENGINE] ?: SearchEngine.GOOGLE.name),
+            launchTab = DefaultLaunchTab.fromName(prefs[Keys.LAUNCH_TAB] ?: DefaultLaunchTab.SMART.name),
+            desktopHosts = prefs[Keys.DESKTOP_HOSTS] ?: emptySet()
         )
     }
 
@@ -74,5 +83,27 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setSearchEngine(engine: SearchEngine) {
+        context.dataStore.edit { it[Keys.SEARCH_ENGINE] = engine.name }
+    }
+
+    suspend fun setLaunchTab(tab: DefaultLaunchTab) {
+        context.dataStore.edit { it[Keys.LAUNCH_TAB] = tab.name }
+    }
+
+    suspend fun setHostDesktopMode(host: String, enabled: Boolean) {
+        val clean = host.trim().lowercase()
+        if (clean.isBlank() || !clean.contains('.')) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.DESKTOP_HOSTS]?.toMutableSet() ?: mutableSetOf()
+            if (enabled) current.add(clean) else current.remove(clean)
+            prefs[Keys.DESKTOP_HOSTS] = current
+        }
+    }
+
+    suspend fun clearDesktopHosts() {
+        context.dataStore.edit { it[Keys.DESKTOP_HOSTS] = emptySet() }
     }
 }

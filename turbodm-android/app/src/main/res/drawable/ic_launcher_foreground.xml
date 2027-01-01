@@ -4,25 +4,25 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Parallel stream speed bars -->
+    <!-- Subtle dark rounded ring -->
     <path
-        android:fillColor="#7DD3FC"
-        android:pathData="M34,27h6v18h-6z" />
+        android:fillColor="#151820"
+        android:pathData="M54,18c19.88,0 36,16.12 36,36s-16.12,36 -36,36 -36,-16.12 -36,-36 16.12,-36 36,-36z" />
+    <!-- Parallel high-speed strand bars -->
     <path
-        android:fillColor="#BAE6FD"
-        android:pathData="M45,23h6v22h-6z" />
+        android:fillColor="#5B6622"
+        android:pathData="M31,36h3.5v28h-3.5z" />
     <path
-        android:fillColor="#E0F2FE"
-        android:pathData="M56,23h6v22h-6z" />
+        android:fillColor="#8C9E2E"
+        android:pathData="M38,31h3.5v33h-3.5z" />
     <path
-        android:fillColor="#7DD3FC"
-        android:pathData="M67,27h6v18h-6z" />
-    <!-- Primary downward acceleration arrow -->
+        android:fillColor="#8C9E2E"
+        android:pathData="M66.5,31h3.5v33h-3.5z" />
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M50,34h8v24h11L54,75 39,58h11z" />
-    <!-- Receiving base tray -->
+        android:fillColor="#5B6622"
+        android:pathData="M73.5,36h3.5v28h-3.5z" />
+    <!-- Volt lightning bolt -->
     <path
-        android:fillColor="#38BDF8"
-        android:pathData="M31,79h46c1.66,0 3,1.34 3,3s-1.34,3 -3,3H31c-1.66,0 -3,-1.34 -3,-3s1.34,-3 3,-3z" />
+        android:fillColor="#E2FF4D"
+        android:pathData="M58.5,27L42,54.5h11.5L49.5,81L66,52.5H54.5z" />
 </vector>

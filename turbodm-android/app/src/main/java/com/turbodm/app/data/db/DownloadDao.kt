@@ -154,6 +154,35 @@ interface DownloadDao {
     @Query("SELECT COUNT(*) FROM bookmarks WHERE url = :url")
     suspend fun countBookmarkByUrl(url: String): Int
 
+    @Query("SELECT * FROM browsing_history ORDER BY visitedAt DESC LIMIT 120")
+    fun observeHistory(): Flow<List<HistoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertHistory(entry: HistoryEntity)
+
+    @Query("DELETE FROM browsing_history WHERE host = :host")
+    suspend fun deleteHistoryForHost(host: String)
+
+    @Query("DELETE FROM browsing_history")
+    suspend fun clearHistory()
+
+    @Query("SELECT * FROM saved_tabs ORDER BY position ASC")
+    suspend fun getSavedTabs(): List<SavedTabEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSavedTabs(tabs: List<SavedTabEntity>)
+
+    @Query("DELETE FROM saved_tabs")
+    suspend fun clearSavedTabs()
+
+    @Transaction
+    suspend fun replaceSavedTabs(tabs: List<SavedTabEntity>) {
+        clearSavedTabs()
+        if (tabs.isNotEmpty()) {
+            upsertSavedTabs(tabs)
+        }
+    }
+
     @Query("UPDATE downloads SET statusName = 'PAUSED', speedBytesPerSec = 0, activeThreads = 0 WHERE statusName IN ('DOWNLOADING', 'PROBING')")
     suspend fun pauseInterruptedDownloads()
 }

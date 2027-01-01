@@ -9,15 +9,36 @@ android {
     namespace = "com.turbodm.app"
     compileSdk = 35
 
+    val envVersionCode = System.getenv("VERSION_CODE")?.toIntOrNull()
+        ?: project.findProperty("versionCode")?.toString()?.toIntOrNull()
+        ?: 10
+    val envVersionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() }
+        ?: project.findProperty("versionName")?.toString()?.takeIf { it.isNotBlank() }
+        ?: "2.0.0"
+
     defaultConfig {
         applicationId = "com.turbodm.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = envVersionCode
+        versionName = envVersionName
 
         vectorDrawables {
             useSupportLibrary = true
+        }
+    }
+
+    val keystorePath = System.getenv("TURBODM_KEYSTORE_PATH")
+    val hasPersistentKeystore = !keystorePath.isNullOrBlank() && file(keystorePath).exists()
+
+    signingConfigs {
+        if (hasPersistentKeystore) {
+            create("persistent") {
+                storeFile = file(keystorePath!!)
+                storePassword = System.getenv("TURBODM_STORE_PASS") ?: "turbodm"
+                keyAlias = System.getenv("TURBODM_KEY_ALIAS") ?: "turbodm"
+                keyPassword = System.getenv("TURBODM_KEY_PASS") ?: "turbodm"
+            }
         }
     }
 
@@ -29,10 +50,16 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            if (hasPersistentKeystore) {
+                signingConfig = signingConfigs.getByName("persistent")
+            }
         }
         debug {
             applicationIdSuffix = ""
             isDebuggable = true
+            if (hasPersistentKeystore) {
+                signingConfig = signingConfigs.getByName("persistent")
+            }
         }
     }
 
@@ -84,6 +111,9 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.okhttp)
     implementation(libs.kotlinx.coroutines.android)
+
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.ui)
 
     debugImplementation(libs.androidx.ui.tooling)
 }

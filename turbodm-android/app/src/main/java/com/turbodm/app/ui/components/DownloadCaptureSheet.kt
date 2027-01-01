@@ -1,7 +1,11 @@
 package com.turbodm.app.ui.components
 
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,24 +14,36 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,13 +54,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.turbodm.app.data.model.CapturedDownload
 import com.turbodm.app.data.model.DownloadCategory
+import com.turbodm.app.data.model.SpeedPreset
 import com.turbodm.app.engine.FilenameUtils
+import com.turbodm.app.ui.theme.LocalTurboColors
+import com.turbodm.app.ui.theme.TabularStyle
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -56,10 +74,12 @@ fun DownloadCaptureSheet(
     onOpenInBrowser: (url: String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val tc = LocalTurboColors.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var fileName by remember(captured.url) { mutableStateOf(captured.suggestedFileName) }
     var userEditedName by remember(captured.url) { mutableStateOf(false) }
-    var connections by remember(captured.url) { mutableIntStateOf(defaultConnections.coerceIn(1, 32)) }
+    var strands by remember(captured.url) { mutableIntStateOf(defaultConnections.coerceIn(1, 32)) }
+    var showDetails by remember(captured.url) { mutableStateOf(false) }
 
     LaunchedEffect(captured.suggestedFileName) {
         if (!userEditedName && captured.suggestedFileName.isNotBlank()) {
@@ -77,224 +97,326 @@ fun DownloadCaptureSheet(
     val hostLabel = remember(captured.url) {
         runCatching { Uri.parse(captured.url).host }.getOrNull().orEmpty().ifBlank { captured.url }
     }
+    val canAccelerate = captured.supportsRanges || captured.isProbing
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // File header
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Bolt,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Column(modifier = Modifier.weight(1f)) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = captureCategoryIcon(detectedCategory),
+                            contentDescription = null,
+                            tint = tc.accent,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "New Download Captured",
+                        text = fileName.ifBlank { captured.suggestedFileName },
                         style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = hostLabel,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                }
-            }
-
-            if (looksLikeHtmlPage) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color(0x22F59E0B),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Warning,
-                                contentDescription = null,
-                                tint = Color(0xFFD97706),
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "This link returned a webpage (HTML)",
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color(0xFFD97706)
-                            )
-                        }
-                        Text(
-                            text = "It may be a countdown, login, or Cloudflare page instead of a direct file. Open it in the browser first to trigger the real download.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        OutlinedButton(
-                            onClick = { onOpenInBrowser(captured.url) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Language,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Open in Browser")
-                        }
-                    }
-                }
-            }
-
-            OutlinedTextField(
-                value = fileName,
-                onValueChange = {
-                    userEditedName = true
-                    fileName = it
-                },
-                label = { Text("File name") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Folder,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "Downloads/TurboDM/${detectedCategory.folderName}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                if (captured.isProbing) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(12.dp),
-                            strokeWidth = 2.dp
-                        )
                         Text(
-                            text = "Probing...",
+                            text = "$hostLabel · ${detectedCategory.label}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = tc.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (captured.isProbing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(11.dp),
+                                strokeWidth = 1.5.dp,
+                                color = tc.accent
+                            )
+                        } else if (captured.contentLength > 0L) {
+                            Text(
+                                text = "· ${FilenameUtils.formatBytes(captured.contentLength)}",
+                                style = MaterialTheme.typography.bodySmall.merge(TabularStyle),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
-                } else {
-                    Text(
-                        text = FilenameUtils.formatBytes(captured.contentLength),
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
                 }
             }
 
-            Text(
-                text = when {
-                    captured.isProbing -> "Checking server resume & multi-range support..."
-                    captured.supportsRanges -> "Multi-range acceleration supported · Resumable"
-                    else -> "Server does not advertise byte ranges · Single connection fallback ready"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            // Calm single-line HTML warning
+            if (looksLikeHtmlPage) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = tc.warning.copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, tc.warning.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = "Parallel Connections",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = if (captured.supportsRanges || captured.isProbing) "$connections threads" else "1 thread (fallback)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = tc.warning,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "This is a page, not a file.",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = { onOpenInBrowser(captured.url) },
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Open")
+                        }
+                    }
                 }
+            }
 
-                Slider(
-                    value = connections.toFloat(),
-                    onValueChange = { connections = it.roundToInt().coerceIn(1, 32) },
-                    valueRange = 1f..32f,
-                    steps = 30,
-                    enabled = captured.supportsRanges || captured.isProbing
+            // Eco / Balanced / Turbo presets
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "ACCELERATION",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tc.textMuted
                 )
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("1", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("16", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("32", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    SpeedPreset.entries.forEach { preset ->
+                        val isSelected = canAccelerate && strands == preset.strands
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) tc.accentContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) tc.accent else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable(enabled = canAccelerate) { strands = preset.strands }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 11.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = preset.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isSelected) tc.accent else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = null,
+                                            tint = tc.accent,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "${preset.strands} strands",
+                                    style = MaterialTheme.typography.bodySmall.merge(TabularStyle),
+                                    color = tc.textMuted
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Collapsible Details row (filename, 1-32 strand slider, folder, referer)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showDetails = !showDetails }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        val rangeLabel = when {
+                            captured.isProbing -> "Checking resume"
+                            captured.supportsRanges -> "Resumable"
+                            else -> "Single strand"
+                        }
+                        Text(
+                            text = "Details · ${if (canAccelerate) "$strands strands" else "1 strand"} · ${detectedCategory.folderName} · $rangeLabel",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tc.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = if (showDetails) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = "Toggle details",
+                            tint = tc.textMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    AnimatedVisibility(visible = showDetails) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = fileName,
+                                onValueChange = {
+                                    userEditedName = true
+                                    fileName = it
+                                },
+                                label = { Text("File name") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            )
+
+                            Column {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Strands", style = MaterialTheme.typography.bodySmall)
+                                    Text(
+                                        text = if (canAccelerate) "$strands" else "1 (server limit)",
+                                        style = MaterialTheme.typography.bodySmall.merge(TabularStyle),
+                                        color = tc.accent,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Slider(
+                                    value = strands.toFloat(),
+                                    onValueChange = { strands = it.roundToInt().coerceIn(1, 32) },
+                                    valueRange = 1f..32f,
+                                    steps = 30,
+                                    enabled = canAccelerate,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = tc.accent,
+                                        activeTrackColor = tc.accent
+                                    )
+                                )
+                            }
+
+                            Text(
+                                text = "Saves to Downloads/TurboDM/${detectedCategory.folderName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = tc.textMuted
+                            )
+                            if (!captured.referer.isNullOrBlank()) {
+                                Text(
+                                    text = "Referer: ${captured.referer}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tc.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
             Spacer(modifier = Modifier.height(2.dp))
 
+            // Primary decision row
             Row(
                 modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                OutlinedButton(
+                TextButton(
                     onClick = onDismiss,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.padding(horizontal = 4.dp)
                 ) {
-                    Text("Cancel")
+                    Text("Cancel", color = tc.textMuted)
                 }
                 Button(
                     onClick = {
-                        val effectiveThreads = if (captured.supportsRanges || captured.isProbing) connections else 1
-                        onStart(fileName.ifBlank { captured.suggestedFileName }, effectiveThreads)
+                        val effective = if (canAccelerate) strands else 1
+                        onStart(fileName.ifBlank { captured.suggestedFileName }, effective)
                     },
-                    modifier = Modifier.weight(1.4f)
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = tc.accent,
+                        contentColor = tc.onAccent
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Bolt,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Start Download")
+                    Text(
+                        text = "Accelerate",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                    )
                 }
             }
         }
     }
+}
+
+private fun captureCategoryIcon(category: DownloadCategory) = when (category) {
+    DownloadCategory.VIDEOS -> Icons.Rounded.Movie
+    DownloadCategory.MUSIC -> Icons.Rounded.MusicNote
+    DownloadCategory.APKS -> Icons.Rounded.Android
+    DownloadCategory.DOCUMENTS -> Icons.Rounded.Description
+    DownloadCategory.ARCHIVES -> Icons.Rounded.FolderZip
+    DownloadCategory.OTHER -> Icons.Rounded.Inventory2
 }

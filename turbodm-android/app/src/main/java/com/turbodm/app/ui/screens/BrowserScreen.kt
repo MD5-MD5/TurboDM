@@ -3,9 +3,11 @@ package com.turbodm.app.ui.screens
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Message
+import android.util.LruCache
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -20,10 +22,16 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,11 +39,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -43,26 +55,31 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DesktopWindows
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -90,6 +107,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -97,7 +116,6 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -112,7 +130,15 @@ import com.turbodm.app.browser.MediaSniffer
 import com.turbodm.app.browser.PopupBlocker
 import com.turbodm.app.browser.SniffedResource
 import com.turbodm.app.data.db.BookmarkEntity
+import com.turbodm.app.data.db.DownloadWithChunks
+import com.turbodm.app.data.db.HistoryEntity
+import com.turbodm.app.data.db.SavedTabEntity
 import com.turbodm.app.data.model.CapturedDownload
+import com.turbodm.app.data.model.SearchEngine
+import com.turbodm.app.ui.components.ClearBrowsingDataDialog
+import com.turbodm.app.ui.theme.LocalTurboColors
+import com.turbodm.app.ui.theme.TabularStyle
+import java.util.concurrent.atomic.AtomicReference
 
 private const val START_PAGE_URL = "turbodm://home"
 private const val DESKTOP_USER_AGENT =
@@ -120,20 +146,35 @@ private const val DESKTOP_USER_AGENT =
 
 private class BrowserTabState(
     val id: Long,
-    initialUrl: String
+    initialUrl: String,
+    initialTitle: String = if (initialUrl == START_PAGE_URL) "New Tab" else initialUrl,
+    val isPrivate: Boolean = false,
+    initialDesktopMode: Boolean = false
 ) {
     var url by mutableStateOf(initialUrl)
-    var title by mutableStateOf(if (initialUrl == START_PAGE_URL) "New Tab" else initialUrl)
+    var title by mutableStateOf(initialTitle)
     var progress by mutableIntStateOf(0)
     var isLoading by mutableStateOf(false)
     var canGoBack by mutableStateOf(false)
     var canGoForward by mutableStateOf(false)
+    var errorKind by mutableStateOf<PageErrorKind?>(null)
     var errorMessage by mutableStateOf<String?>(null)
     var errorUrl by mutableStateOf("")
-    var webView: WebView? = null
-    var appliedDesktopMode: Boolean = false
+    var isDesktopMode by mutableStateOf(initialDesktopMode)
+    var appliedDesktopMode: Boolean = initialDesktopMode
     var defaultMobileUa: String = ""
+    var webView: WebView? = null
     val sniffedResources = mutableStateListOf<SniffedResource>()
+
+    // Thread-safe references read by WebView IO threads inside shouldInterceptRequest
+    val urlRef = AtomicReference(initialUrl)
+    val hostRef = AtomicReference(extractHostOrNull(initialUrl).orEmpty())
+
+    fun syncUrl(newUrl: String) {
+        url = newUrl
+        urlRef.set(newUrl)
+        hostRef.set(extractHostOrNull(newUrl).orEmpty())
+    }
 
     fun recordSniffed(resource: SniffedResource) {
         if (sniffedResources.none { it.url == resource.url }) {
@@ -143,6 +184,10 @@ private class BrowserTabState(
             }
         }
     }
+}
+
+private enum class PageErrorKind {
+    OFFLINE, TIMEOUT, SSL, BLOCKED, GENERIC
 }
 
 private data class JsDialogState(
@@ -159,14 +204,23 @@ fun BrowserScreen(
     popupBlockerEnabled: Boolean,
     adBlockerEnabled: Boolean,
     blockExternalApps: Boolean,
+    searchEngine: SearchEngine,
+    desktopHosts: Set<String>,
     blockedAdsCount: Int,
     blockedPopupsCount: Int,
     blockedAppsCount: Int,
     bookmarks: List<BookmarkEntity>,
+    history: List<HistoryEntity>,
+    activeDownload: DownloadWithChunks?,
     pendingExternalUrl: String?,
     onConsumePendingExternalUrl: () -> Unit,
+    onLoadSavedTabs: suspend () -> List<SavedTabEntity>,
+    onPersistTabs: (List<SavedTabEntity>) -> Unit,
+    onRecordHistory: (title: String, url: String) -> Unit,
+    onClearHistory: () -> Unit,
     onDownloadCaptured: (CapturedDownload) -> Unit,
-    onOpenAddUrl: () -> Unit,
+    onOpenAddUrl: (String) -> Unit,
+    onOpenNowTab: () -> Unit,
     onAdBlocked: () -> Unit,
     onPopupBlocked: () -> Unit,
     onExternalAppBlocked: () -> Unit,
@@ -174,31 +228,47 @@ fun BrowserScreen(
     onAdBlockerChange: (Boolean) -> Unit,
     onBlockExternalAppsChange: (Boolean) -> Unit,
     onUpdateAdBlockLists: () -> Unit,
-    onClearBrowsingData: () -> Unit,
+    onHostDesktopModeChange: (host: String, enabled: Boolean) -> Unit,
+    onClearAllBrowsingData: () -> Unit,
+    onClearSiteData: (String) -> Unit,
     onToggleBookmark: (title: String, url: String) -> Unit,
     onDeleteBookmark: (id: Long) -> Unit,
     onOpenSettings: () -> Unit,
+    onShowMessage: (String) -> Unit,
+    onChromeHiddenChange: (Boolean) -> Unit,
     isVisible: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val tc = LocalTurboColors.current
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val clipboard = LocalClipboardManager.current
+    val addressFocusRequester = remember { FocusRequester() }
+
+    val snapshotCache = remember {
+        object : LruCache<Long, Bitmap>(24) {
+            override fun sizeOf(key: Long, value: Bitmap): Int = 1
+        }
+    }
+    var snapshotVersion by remember { mutableIntStateOf(0) }
 
     var nextTabId by remember { mutableLongStateOf(2L) }
     val tabs = remember { mutableStateListOf(BrowserTabState(1L, START_PAGE_URL)) }
     var activeTabId by remember { mutableLongStateOf(1L) }
+    var tabsRestored by remember { mutableStateOf(false) }
     val activeTab = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
 
     var addressInput by remember { mutableStateOf("") }
     var isAddressFocused by remember { mutableStateOf(false) }
-    var isDesktopMode by remember { mutableStateOf(false) }
+    var chromeHidden by remember { mutableStateOf(false) }
 
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showBookmarksSheet by remember { mutableStateOf(false) }
+    var showHistorySheet by remember { mutableStateOf(false) }
     var showShieldSheet by remember { mutableStateOf(false) }
-    var showTabsSheet by remember { mutableStateOf(false) }
+    var showTabsOverlay by remember { mutableStateOf(false) }
     var showSnifferSheet by remember { mutableStateOf(false) }
+    var showClearDataDialog by remember { mutableStateOf(false) }
 
     var showFindBar by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
@@ -211,6 +281,70 @@ fun BrowserScreen(
     var jsDialog by remember { mutableStateOf<JsDialogState?>(null) }
     var fileUploadCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     val siteAllowlistVersion = remember { mutableStateMapOf<String, Boolean>() }
+
+    var clipboardHttpUrl by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(isVisible) {
+        if (isVisible) {
+            val raw = runCatching { clipboard.getText()?.text?.trim() }.getOrNull()
+            clipboardHttpUrl = raw?.takeIf { DownloadInterceptor.isHttpUrl(it) }
+        }
+    }
+
+    // Restore persisted normal tabs on launch
+    LaunchedEffect(Unit) {
+        val saved = runCatching { onLoadSavedTabs() }.getOrDefault(emptyList())
+        if (saved.isNotEmpty()) {
+            tabs.clear()
+            saved.forEach { entity ->
+                tabs.add(
+                    BrowserTabState(
+                        id = entity.id,
+                        initialUrl = entity.url.ifBlank { START_PAGE_URL },
+                        initialTitle = entity.title,
+                        isPrivate = false,
+                        initialDesktopMode = entity.isDesktopMode
+                    )
+                )
+            }
+            nextTabId = (saved.maxOfOrNull { it.id } ?: 1L) + 1L
+            activeTabId = saved.firstOrNull { it.isActive }?.id ?: tabs.first().id
+        }
+        tabsRestored = true
+    }
+
+    fun persistNormalTabs() {
+        if (!tabsRestored) return
+        val now = System.currentTimeMillis()
+        val entities = tabs.filter { !it.isPrivate }.mapIndexed { index, t ->
+            SavedTabEntity(
+                id = t.id,
+                title = t.title,
+                url = t.url,
+                isDesktopMode = t.isDesktopMode,
+                isActive = t.id == activeTabId,
+                position = index,
+                updatedAt = now
+            )
+        }
+        onPersistTabs(entities)
+    }
+
+    fun captureSnapshot(tab: BrowserTabState) {
+        val view = tab.webView ?: return
+        if (view.width <= 0 || view.height <= 0 || tab.url == START_PAGE_URL) return
+        runCatching {
+            val targetW = 320
+            val scale = targetW.toFloat() / view.width.toFloat()
+            val targetH = (view.height * scale).toInt().coerceIn(180, 480)
+            val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.RGB_565)
+            val canvas = Canvas(bmp)
+            canvas.scale(scale, scale)
+            view.draw(canvas)
+            snapshotCache.put(tab.id, bmp)
+            snapshotVersion++
+        }
+    }
 
     val fileChooserLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -226,29 +360,40 @@ fun BrowserScreen(
     val latestBlockExternalApps by rememberUpdatedState(blockExternalApps)
     val latestAddressFocused by rememberUpdatedState(isAddressFocused)
     val latestActiveTabId by rememberUpdatedState(activeTabId)
+    val latestSearchEngine by rememberUpdatedState(searchEngine)
+    val latestDesktopHosts by rememberUpdatedState(desktopHosts)
     val latestOnDownloadCaptured by rememberUpdatedState(onDownloadCaptured)
     val latestOnAdBlocked by rememberUpdatedState(onAdBlocked)
     val latestOnPopupBlocked by rememberUpdatedState(onPopupBlocked)
     val latestOnExternalAppBlocked by rememberUpdatedState(onExternalAppBlocked)
+    val latestOnRecordHistory by rememberUpdatedState(onRecordHistory)
 
+    val isStartPage = activeTab.url == START_PAGE_URL
     val activeHost = remember(activeTab.url) {
-        if (activeTab.url == START_PAGE_URL) {
-            "Start Page"
-        } else {
-            runCatching { Uri.parse(activeTab.url).host }.getOrNull().orEmpty().ifBlank { "Browser" }
-        }
+        if (isStartPage) "Start Page" else cleanHost(activeTab.url)
     }
-    val isSiteAllowlisted = siteAllowlistVersion[activeHost] ?: adBlockEngine.isSiteAllowlisted(activeHost)
+    val activeFullHost = remember(activeTab.url) {
+        extractHostOrNull(activeTab.url).orEmpty().lowercase()
+    }
+    val isSiteAllowlisted = siteAllowlistVersion[activeFullHost] ?: adBlockEngine.isSiteAllowlisted(activeFullHost)
     val isBookmarked = remember(bookmarks, activeTab.url) {
         bookmarks.any { it.url == activeTab.url }
     }
     val anyShieldActive = adBlockerEnabled || popupBlockerEnabled || blockExternalApps
     val totalBlockedCount = blockedAdsCount + blockedPopupsCount + blockedAppsCount
     val sniffedCount = activeTab.sniffedResources.size
+    val accent = if (activeTab.isPrivate) tc.privateAccent else tc.accent
+
+    LaunchedEffect(chromeHidden, customFullscreenView, isStartPage, isVisible) {
+        onChromeHiddenChange(isVisible && !isStartPage && (chromeHidden || customFullscreenView != null))
+    }
 
     LaunchedEffect(activeTab.id, activeTab.url, isAddressFocused) {
         if (!isAddressFocused) {
             addressInput = if (activeTab.url == START_PAGE_URL) "" else activeTab.url
+        }
+        if (activeTab.url == START_PAGE_URL) {
+            chromeHidden = false
         }
     }
 
@@ -258,12 +403,22 @@ fun BrowserScreen(
         customFullscreenView = null
     }
 
-    fun createNewTab(url: String, switchTo: Boolean = true): BrowserTabState {
-        val newTab = BrowserTabState(nextTabId++, url)
+    fun createNewTab(url: String, isPrivate: Boolean = false, switchTo: Boolean = true): BrowserTabState {
+        val host = extractHostOrNull(url)?.lowercase()
+        val shouldDesktop = host != null && host in latestDesktopHosts
+        val newTab = BrowserTabState(
+            id = nextTabId++,
+            initialUrl = url,
+            isPrivate = isPrivate,
+            initialDesktopMode = shouldDesktop
+        )
         tabs.add(newTab)
         if (switchTo) {
+            captureSnapshot(activeTab)
             activeTabId = newTab.id
+            chromeHidden = false
         }
+        if (!isPrivate) persistNormalTabs()
         return newTab
     }
 
@@ -271,6 +426,7 @@ fun BrowserScreen(
         val idx = tabs.indexOfFirst { it.id == id }
         if (idx == -1) return
         val removed = tabs.removeAt(idx)
+        snapshotCache.remove(id)
         removed.webView?.apply {
             stopLoading()
             destroy()
@@ -283,22 +439,48 @@ fun BrowserScreen(
         } else if (activeTabId == id) {
             activeTabId = tabs[(idx - 1).coerceAtLeast(0)].id
         }
+        persistNormalTabs()
+        onShowMessage("Tab closed")
+    }
+
+    fun closeAllInLane(isPrivate: Boolean) {
+        val toRemove = tabs.filter { it.isPrivate == isPrivate }
+        toRemove.forEach { t ->
+            snapshotCache.remove(t.id)
+            t.webView?.stopLoading()
+            t.webView?.destroy()
+            t.webView = null
+        }
+        tabs.removeAll { it.isPrivate == isPrivate }
+        if (tabs.isEmpty()) {
+            val home = BrowserTabState(nextTabId++, START_PAGE_URL)
+            tabs.add(home)
+            activeTabId = home.id
+        } else if (tabs.none { it.id == activeTabId }) {
+            activeTabId = tabs.first().id
+        }
+        persistNormalTabs()
     }
 
     fun navigateActiveTab(rawInput: String) {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return
-        val resolved = resolveUrlOrSearch(trimmed)
+        val resolved = resolveUrlOrSearch(trimmed, latestSearchEngine)
         val wasStartPage = activeTab.url == START_PAGE_URL
+        val host = extractHostOrNull(resolved)?.lowercase()
         activeTab.errorMessage = null
-        activeTab.url = resolved
-        activeTab.title = resolved
+        activeTab.errorKind = null
+        activeTab.isDesktopMode = host != null && host in latestDesktopHosts
+        activeTab.syncUrl(resolved)
+        activeTab.title = host ?: resolved
         activeTab.sniffedResources.clear()
         addressInput = resolved
+        chromeHidden = false
         focusManager.clearFocus()
         if (!wasStartPage) {
             activeTab.webView?.loadUrl(resolved)
         }
+        if (!activeTab.isPrivate) persistNormalTabs()
     }
 
     LaunchedEffect(pendingExternalUrl) {
@@ -308,9 +490,10 @@ fun BrowserScreen(
         }
     }
 
-    BackHandler(enabled = isVisible && (showFindBar || customFullscreenView != null || activeTab.canGoBack || activeTab.url != START_PAGE_URL)) {
+    BackHandler(enabled = isVisible && (showFindBar || isAddressFocused || customFullscreenView != null || activeTab.canGoBack || activeTab.url != START_PAGE_URL)) {
         when {
             customFullscreenView != null -> exitFullscreen()
+            isAddressFocused -> focusManager.clearFocus()
             showFindBar -> {
                 showFindBar = false
                 findQuery = ""
@@ -318,13 +501,18 @@ fun BrowserScreen(
             }
             activeTab.canGoBack -> {
                 activeTab.errorMessage = null
+                activeTab.errorKind = null
                 activeTab.webView?.goBack()
             }
             activeTab.url != START_PAGE_URL -> {
-                activeTab.url = START_PAGE_URL
+                captureSnapshot(activeTab)
+                activeTab.syncUrl(START_PAGE_URL)
                 activeTab.title = "New Tab"
                 activeTab.isLoading = false
                 activeTab.errorMessage = null
+                activeTab.errorKind = null
+                chromeHidden = false
+                if (!activeTab.isPrivate) persistNormalTabs()
             }
         }
     }
@@ -344,341 +532,302 @@ fun BrowserScreen(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    // Omnibox autocomplete suggestions from Bookmarks + History
+    val suggestions = remember(addressInput, isAddressFocused, bookmarks, history) {
+        if (!isAddressFocused || addressInput.isBlank()) emptyList()
+        else {
+            val q = addressInput.trim().lowercase()
+            val bm = bookmarks.filter { it.title.lowercase().contains(q) || it.url.lowercase().contains(q) }
+                .map { Triple(it.title, it.url, true) }
+            val hi = history.filter {
+                (it.title.lowercase().contains(q) || it.url.lowercase().contains(q)) &&
+                    bm.none { b -> b.second == it.url }
+            }.map { Triple(it.title, it.url, false) }
+            (bm + hi).take(5)
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Address Bar
-            Surface(color = MaterialTheme.colorScheme.surface) {
-                Column {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(42.dp),
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant
-                        ) {
-                            Row(
+            // Scroll-reactive slim Top Omnibox Pill (hidden on Start Page unless focused)
+            AnimatedVisibility(
+                visible = (!chromeHidden || isAddressFocused || showFindBar) && (!isStartPage || isAddressFocused),
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Surface(color = MaterialTheme.colorScheme.background) {
+                    Column(modifier = Modifier.statusBarsPadding()) {
+                        if (activeTab.isLoading && !isStartPage) {
+                            LinearProgressIndicator(
+                                progress = { (activeTab.progress / 100f).coerceIn(0f, 1f) },
+                                color = accent,
+                                trackColor = Color.Transparent,
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                // Shield Button
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                    modifier = Modifier
-                                        .clickable { showShieldSheet = true }
-                                        .padding(horizontal = 2.dp, vertical = 4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Shield,
-                                        contentDescription = "TurboDM Shield ($totalBlockedCount blocked)",
-                                        tint = if (anyShieldActive && !isSiteAllowlisted) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    if (anyShieldActive && totalBlockedCount > 0) {
-                                        Text(
-                                            text = if (totalBlockedCount > 99) "99+" else totalBlockedCount.toString(),
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontFamily = FontFamily.Monospace,
-                                                fontWeight = FontWeight.SemiBold
-                                            ),
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-
-                                BasicTextField(
-                                    value = addressInput,
-                                    onValueChange = { addressInput = it },
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    ),
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                                    keyboardActions = KeyboardActions(onGo = { navigateActiveTab(addressInput) }),
-                                    decorationBox = { innerTextField ->
-                                        Box(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            contentAlignment = Alignment.CenterStart
-                                        ) {
-                                            if (addressInput.isEmpty()) {
-                                                Text(
-                                                    text = "Search or enter URL",
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            innerTextField()
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .onFocusChanged { isAddressFocused = it.isFocused }
-                                )
-
-                                if (addressInput.isNotEmpty() && isAddressFocused) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Clear address",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier
-                                            .size(16.dp)
-                                            .clickable { addressInput = "" }
-                                    )
-                                }
-                            }
-                        }
-
-                        // Media & File Sniffer Button (1DM / IDM style)
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clickable { showSnifferSheet = true },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Download,
-                                contentDescription = "Detected files ($sniffedCount)",
-                                tint = if (sniffedCount > 0) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.size(21.dp)
+                                    .fillMaxWidth()
+                                    .height(2.dp)
                             )
-                            if (sniffedCount > 0) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.primary,
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(top = 2.dp, end = 1.dp)
-                                ) {
-                                    Text(
-                                        text = if (sniffedCount > 9) "9+" else sniffedCount.toString(),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.padding(horizontal = 4.dp)
-                                    )
-                                }
-                            }
                         }
 
-                        // Overflow Menu
-                        Box {
-                            IconButton(
-                                onClick = { showOverflowMenu = true },
-                                modifier = Modifier.size(38.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = "Browser menu",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = showOverflowMenu,
-                                onDismissRequest = { showOverflowMenu = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Paste URL to download") },
-                                    leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        onOpenAddUrl()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (isBookmarked) "Remove bookmark" else "Bookmark page") },
-                                    leadingIcon = {
-                                        Icon(
-                                            if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                                            contentDescription = null
-                                        )
-                                    },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        onToggleBookmark(activeTab.title, activeTab.url)
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Bookmarks") },
-                                    leadingIcon = { Icon(Icons.Rounded.Bookmark, contentDescription = null) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        showBookmarksSheet = true
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Find in page") },
-                                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        showFindBar = true
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (isDesktopMode) "Mobile site" else "Desktop site") },
-                                    leadingIcon = { Icon(Icons.Rounded.DesktopWindows, contentDescription = null) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        isDesktopMode = !isDesktopMode
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Copy link") },
-                                    leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        if (activeTab.url.startsWith("http")) {
-                                            clipboard.setText(AnnotatedString(activeTab.url))
-                                            Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Share page") },
-                                    leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        if (activeTab.url.startsWith("http")) {
-                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                type = "text/plain"
-                                                putExtra(Intent.EXTRA_SUBJECT, activeTab.title)
-                                                putExtra(Intent.EXTRA_TEXT, activeTab.url)
-                                            }
-                                            runCatching {
-                                                context.startActivity(Intent.createChooser(shareIntent, "Share link"))
-                                            }
-                                        }
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Clear cookies & cache") },
-                                    leadingIcon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        tabs.forEach { it.webView?.clearCache(true) }
-                                        onClearBrowsingData()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Settings") },
-                                    leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        onOpenSettings()
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    // Find in Page bar
-                    if (showFindBar) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(36.dp)
+                                    .height(42.dp),
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isAddressFocused) accent.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant
+                                )
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(horizontal = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    BasicTextField(
-                                        value = findQuery,
-                                        onValueChange = { q ->
-                                            findQuery = q
-                                            if (q.isBlank()) {
-                                                activeTab.webView?.clearMatches()
-                                                findTotalMatches = 0
-                                                findActiveMatch = 0
-                                            } else {
-                                                activeTab.webView?.findAllAsync(q)
+                                    // Shield pill button
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                        modifier = Modifier
+                                            .clickable { showShieldSheet = true }
+                                            .padding(vertical = 4.dp)
+                                    ) {
+                                        Box {
+                                            Icon(
+                                                imageVector = if (activeTab.isPrivate) Icons.Rounded.VisibilityOff else Icons.Rounded.Shield,
+                                                contentDescription = "Shield",
+                                                tint = if (anyShieldActive && !isSiteAllowlisted) MaterialTheme.colorScheme.onSurface else tc.textMuted,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            if (anyShieldActive && !isSiteAllowlisted) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(6.dp)
+                                                        .align(Alignment.TopEnd)
+                                                        .background(accent, CircleShape)
+                                                )
                                             }
-                                        },
-                                        singleLine = true,
-                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        ),
-                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (findQuery.isNotEmpty()) {
-                                        Text(
-                                            text = if (findTotalMatches > 0) "${findActiveMatch + 1}/$findTotalMatches" else "0/0",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                        if (anyShieldActive && totalBlockedCount > 0) {
+                                            Text(
+                                                text = if (totalBlockedCount > 99) "99+" else totalBlockedCount.toString(),
+                                                style = MaterialTheme.typography.labelSmall.merge(TabularStyle),
+                                                color = accent
+                                            )
+                                        }
+                                    }
+
+                                    // Clean domain display when unfocused, editable URL when focused
+                                    Box(
+                                        modifier = Modifier.weight(1f),
+                                        contentAlignment = if (isAddressFocused) Alignment.CenterStart else Alignment.Center
+                                    ) {
+                                        if (!isAddressFocused && !isStartPage) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable {
+                                                        addressInput = activeTab.url
+                                                        isAddressFocused = true
+                                                    }
+                                            ) {
+                                                Spacer(modifier = Modifier.weight(1f))
+                                                if (activeTab.url.startsWith("https://")) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Lock,
+                                                        contentDescription = "Secure",
+                                                        tint = tc.textMuted,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                }
+                                                Text(
+                                                    text = activeHost,
+                                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Spacer(modifier = Modifier.weight(1f))
+                                            }
+                                        } else {
+                                            BasicTextField(
+                                                value = addressInput,
+                                                onValueChange = { addressInput = it },
+                                                singleLine = true,
+                                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                ),
+                                                cursorBrush = SolidColor(accent),
+                                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                                                keyboardActions = KeyboardActions(onGo = { navigateActiveTab(addressInput) }),
+                                                decorationBox = { innerTextField ->
+                                                    Box(contentAlignment = Alignment.CenterStart) {
+                                                        if (addressInput.isEmpty()) {
+                                                            Text(
+                                                                text = "Search ${searchEngine.label} or enter URL",
+                                                                style = MaterialTheme.typography.bodyMedium,
+                                                                color = tc.textMuted,
+                                                                maxLines = 1
+                                                            )
+                                                        }
+                                                        innerTextField()
+                                                    }
+                                                },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .focusRequester(addressFocusRequester)
+                                                    .onFocusChanged { isAddressFocused = it.isFocused }
+                                            )
+                                        }
+                                    }
+
+                                    if (isAddressFocused && addressInput.isNotEmpty()) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Clear",
+                                            tint = tc.textMuted,
+                                            modifier = Modifier
+                                                .size(17.dp)
+                                                .clickable { addressInput = "" }
+                                        )
+                                    } else if (!isStartPage) {
+                                        Icon(
+                                            imageVector = if (activeTab.isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
+                                            contentDescription = if (activeTab.isLoading) "Stop" else "Reload",
+                                            tint = tc.textMuted,
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .clickable {
+                                                    if (activeTab.isLoading) activeTab.webView?.stopLoading()
+                                                    else {
+                                                        activeTab.errorMessage = null
+                                                        activeTab.errorKind = null
+                                                        activeTab.webView?.reload()
+                                                    }
+                                                }
                                         )
                                     }
                                 }
                             }
-                            IconButton(
-                                onClick = { activeTab.webView?.findNext(false) },
-                                modifier = Modifier.size(32.dp)
+                        }
+
+                        // Find in page bar
+                        if (showFindBar) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Previous match")
-                            }
-                            IconButton(
-                                onClick = { activeTab.webView?.findNext(true) },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Next match")
-                            }
-                            IconButton(
-                                onClick = {
-                                    showFindBar = false
-                                    findQuery = ""
-                                    activeTab.webView?.clearMatches()
-                                },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Close find")
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.weight(1f).height(36.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        BasicTextField(
+                                            value = findQuery,
+                                            onValueChange = { q ->
+                                                findQuery = q
+                                                if (q.isBlank()) {
+                                                    activeTab.webView?.clearMatches()
+                                                    findTotalMatches = 0
+                                                    findActiveMatch = 0
+                                                } else {
+                                                    activeTab.webView?.findAllAsync(q)
+                                                }
+                                            },
+                                            singleLine = true,
+                                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                                            cursorBrush = SolidColor(accent),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (findQuery.isNotEmpty()) {
+                                            Text(
+                                                text = if (findTotalMatches > 0) "${findActiveMatch + 1}/$findTotalMatches" else "0/0",
+                                                style = MaterialTheme.typography.labelSmall.merge(TabularStyle),
+                                                color = tc.textMuted
+                                            )
+                                        }
+                                    }
+                                }
+                                IconButton(onClick = { activeTab.webView?.findNext(false) }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Previous")
+                                }
+                                IconButton(onClick = { activeTab.webView?.findNext(true) }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Next")
+                                }
+                                IconButton(
+                                    onClick = {
+                                        showFindBar = false
+                                        findQuery = ""
+                                        activeTab.webView?.clearMatches()
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Close find")
+                                }
                             }
                         }
-                    }
 
-                    if (activeTab.isLoading && activeTab.url != START_PAGE_URL) {
-                        LinearProgressIndicator(
-                            progress = { (activeTab.progress / 100f).coerceIn(0f, 1f) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(2.dp)
-                        )
-                    } else {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        // Autocomplete dropdown
+                        if (suggestions.isNotEmpty()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                            ) {
+                                Column {
+                                    suggestions.forEachIndexed { idx, (title, url, isBm) ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { navigateActiveTab(url) }
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isBm) Icons.Rounded.Bookmark else Icons.Rounded.History,
+                                                contentDescription = null,
+                                                tint = if (isBm) accent else tc.textMuted,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(cleanHost(url), style = MaterialTheme.typography.bodySmall, color = tc.textMuted, maxLines = 1)
+                                            }
+                                        }
+                                        if (idx < suggestions.lastIndex) {
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            // Active Tabs Container (keeps every open WebView alive cleanly)
+            // Content Area
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -694,13 +843,25 @@ fun BrowserScreen(
                                 .alpha(if (isCurrent) 1f else 0f)
                         ) {
                             if (tab.url == START_PAGE_URL) {
-                                BrowserHomeView(
-                                    bookmarks = bookmarks,
-                                    adBlockStats = adBlockStats,
-                                    onOpenUrl = { url -> navigateActiveTab(url) },
-                                    onOpenAddUrl = onOpenAddUrl,
-                                    onDeleteBookmark = onDeleteBookmark
-                                )
+                                Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                                    BrowserHomeView(
+                                        bookmarks = bookmarks,
+                                        recentHistory = history,
+                                        activeDownload = activeDownload,
+                                        clipboardUrl = clipboardHttpUrl,
+                                        adBlockStats = adBlockStats,
+                                        isPrivate = tab.isPrivate,
+                                        onFocusSearch = {
+                                            addressInput = ""
+                                            isAddressFocused = true
+                                        },
+                                        onOpenUrl = { navigateActiveTab(it) },
+                                        onOpenNowTab = onOpenNowTab,
+                                        onGrabClipboardUrl = { url -> onOpenAddUrl(url) },
+                                        onDeleteBookmark = onDeleteBookmark,
+                                        onOpenHistorySheet = { showHistorySheet = true }
+                                    )
+                                }
                             } else {
                                 AndroidView(
                                     modifier = Modifier.fillMaxSize(),
@@ -711,7 +872,7 @@ fun BrowserScreen(
 
                                             val sanitizedMobileUa = cleanMobileUserAgent(
                                                 runCatching { WebSettings.getDefaultUserAgent(ctx) }
-                                                    .getOrDefault(settings.userAgentString)
+                                                    .getOrDefault("Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
                                             )
                                             tab.defaultMobileUa = sanitizedMobileUa
 
@@ -726,9 +887,20 @@ fun BrowserScreen(
                                                 javaScriptCanOpenWindowsAutomatically = false
                                                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                                                 mediaPlaybackRequiresUserGesture = true
-                                                userAgentString = if (isDesktopMode) DESKTOP_USER_AGENT else sanitizedMobileUa
+                                                userAgentString = if (tab.isDesktopMode) DESKTOP_USER_AGENT else sanitizedMobileUa
                                             }
-                                            tab.appliedDesktopMode = isDesktopMode
+                                            tab.appliedDesktopMode = tab.isDesktopMode
+
+                                            // Scroll listener hides/shows top & bottom chrome smoothly
+                                            setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
+                                                if (tab.id != latestActiveTabId) return@setOnScrollChangeListener
+                                                val delta = scrollY - oldScrollY
+                                                if (delta > 28 && scrollY > 120) {
+                                                    chromeHidden = true
+                                                } else if (delta < -20 || scrollY < 60) {
+                                                    chromeHidden = false
+                                                }
+                                            }
 
                                             setFindListener { activeOrdinal, count, _ ->
                                                 if (tab.id == latestActiveTabId) {
@@ -737,7 +909,6 @@ fun BrowserScreen(
                                                 }
                                             }
 
-                                            // Long-press any link or image to download with TurboDM or open in a new tab
                                             setOnLongClickListener {
                                                 val result = hitTestResult
                                                 val extra = result.extra
@@ -752,7 +923,6 @@ fun BrowserScreen(
                                                 }
                                             }
 
-                                            // Real server-initiated download capture (after cookies, timers & Cloudflare)
                                             setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
                                                 if (!url.isNullOrBlank()) {
                                                     val captured = DownloadInterceptor.buildCapturedDownload(
@@ -774,7 +944,6 @@ fun BrowserScreen(
                                                     request: WebResourceRequest?
                                                 ): Boolean {
                                                     val target = request?.url?.toString() ?: return false
-
                                                     if (PopupBlocker.isExternalAppScheme(target)) {
                                                         if (latestBlockExternalApps) {
                                                             latestOnExternalAppBlocked()
@@ -788,18 +957,11 @@ fun BrowserScreen(
                                                         }
                                                         return true
                                                     }
-
-                                                    if (!DownloadInterceptor.isHttpUrl(target)) {
-                                                        return true
-                                                    }
-
+                                                    if (!DownloadInterceptor.isHttpUrl(target)) return true
                                                     if (latestPopupBlocker && PopupBlocker.isAdOrTrackerUrl(target, isMainFrame = true)) {
                                                         latestOnPopupBlocked()
                                                         return true
                                                     }
-
-                                                    // Let normal download links OPEN in WebView so HTML countdown pages,
-                                                    // Cloudflare checks, and redirects succeed and trigger setDownloadListener.
                                                     return false
                                                 }
 
@@ -810,11 +972,12 @@ fun BrowserScreen(
                                                     val req = request ?: return null
                                                     val reqUrl = req.url?.toString() ?: return null
                                                     val isMain = req.isForMainFrame
-                                                    val pageHost = runCatching { Uri.parse(tab.url).host }.getOrNull()
+                                                    // Thread-safe AtomicReference reads (never Compose state!)
+                                                    val currentPageUrl = tab.urlRef.get()
+                                                    val pageHost = tab.hostRef.get().ifBlank { null }
 
-                                                    // Sniff downloadable media/files for the 1DM-style grabber badge
                                                     if (!isMain) {
-                                                        MediaSniffer.sniffFromUrl(reqUrl, tab.url)?.let { sniffed ->
+                                                        MediaSniffer.sniffFromUrl(reqUrl, currentPageUrl)?.let { sniffed ->
                                                             view?.post { tab.recordSniffed(sniffed) }
                                                         }
                                                     }
@@ -829,9 +992,9 @@ fun BrowserScreen(
                                                     }
 
                                                     if (!isMain && latestAdBlocker) {
-                                                        val blockedByOpenSourceList = adBlockEngine.shouldBlockSubresource(reqUrl, pageHost)
+                                                        val blockedByList = adBlockEngine.shouldBlockSubresource(reqUrl, pageHost)
                                                         val blockedByBuiltIn = PopupBlocker.isAdOrTrackerUrl(reqUrl, isMainFrame = false)
-                                                        if (blockedByOpenSourceList || blockedByBuiltIn) {
+                                                        if (blockedByList || blockedByBuiltIn) {
                                                             latestOnAdBlocked()
                                                             return PopupBlocker.emptyBlockedResponseForUrl(reqUrl)
                                                         }
@@ -844,27 +1007,22 @@ fun BrowserScreen(
                                                     super.onPageStarted(view, url, favicon)
                                                     tab.isLoading = true
                                                     tab.errorMessage = null
+                                                    tab.errorKind = null
                                                     jsDialog?.result?.cancel()
                                                     jsDialog = null
                                                     if (!url.isNullOrBlank()) {
-                                                        if (tab.url != url) {
-                                                            tab.sniffedResources.clear()
-                                                        }
-                                                        tab.url = url
+                                                        if (tab.url != url) tab.sniffedResources.clear()
+                                                        tab.syncUrl(url)
                                                         if (tab.id == latestActiveTabId && !latestAddressFocused) {
                                                             addressInput = url
                                                         }
                                                     }
                                                     tab.canGoBack = view?.canGoBack() == true
                                                     tab.canGoForward = view?.canGoForward() == true
-                                                    val host = runCatching { Uri.parse(url).host }.getOrNull()
+                                                    val host = extractHostOrNull(url)
                                                     if (!adBlockEngine.isSiteAllowlisted(host)) {
-                                                        if (latestAdBlocker) {
-                                                            view?.evaluateJavascript(PopupBlocker.AD_SHIELD_JS, null)
-                                                        }
-                                                        if (latestPopupBlocker) {
-                                                            view?.evaluateJavascript(PopupBlocker.ANTI_POPUP_JS, null)
-                                                        }
+                                                        if (latestAdBlocker) view?.evaluateJavascript(PopupBlocker.AD_SHIELD_JS, null)
+                                                        if (latestPopupBlocker) view?.evaluateJavascript(PopupBlocker.ANTI_POPUP_JS, null)
                                                     }
                                                 }
 
@@ -873,23 +1031,25 @@ fun BrowserScreen(
                                                     tab.isLoading = false
                                                     tab.progress = 100
                                                     if (!url.isNullOrBlank()) {
-                                                        tab.url = url
+                                                        tab.syncUrl(url)
                                                         if (tab.id == latestActiveTabId && !latestAddressFocused) {
                                                             addressInput = url
                                                         }
                                                     }
-                                                    tab.title = view?.title.orEmpty().ifBlank { tab.url }
+                                                    val newTitle = view?.title.orEmpty().ifBlank { tab.url }
+                                                    tab.title = newTitle
                                                     tab.canGoBack = view?.canGoBack() == true
                                                     tab.canGoForward = view?.canGoForward() == true
-                                                    val host = runCatching { Uri.parse(url).host }.getOrNull()
+                                                    val host = extractHostOrNull(url)
                                                     if (!adBlockEngine.isSiteAllowlisted(host)) {
-                                                        if (latestAdBlocker) {
-                                                            view?.evaluateJavascript(PopupBlocker.AD_SHIELD_JS, null)
-                                                        }
-                                                        if (latestPopupBlocker) {
-                                                            view?.evaluateJavascript(PopupBlocker.ANTI_POPUP_JS, null)
-                                                        }
+                                                        if (latestAdBlocker) view?.evaluateJavascript(PopupBlocker.AD_SHIELD_JS, null)
+                                                        if (latestPopupBlocker) view?.evaluateJavascript(PopupBlocker.ANTI_POPUP_JS, null)
                                                     }
+                                                    if (!tab.isPrivate && !url.isNullOrBlank()) {
+                                                        latestOnRecordHistory(newTitle, url)
+                                                        persistNormalTabs()
+                                                    }
+                                                    view?.postDelayed({ captureSnapshot(tab) }, 250L)
                                                 }
 
                                                 override fun onReceivedError(
@@ -900,8 +1060,20 @@ fun BrowserScreen(
                                                     if (request?.isForMainFrame == true) {
                                                         tab.isLoading = false
                                                         tab.errorUrl = request.url?.toString().orEmpty()
-                                                        tab.errorMessage = error?.description?.toString().orEmpty()
-                                                            .ifBlank { "Unable to reach this page." }
+                                                        val desc = error?.description?.toString().orEmpty()
+                                                        val code = error?.errorCode ?: 0
+                                                        tab.errorKind = when {
+                                                            code == ERROR_HOST_LOOKUP || desc.contains("INTERNET_DISCONNECTED", true) -> PageErrorKind.OFFLINE
+                                                            code == ERROR_TIMEOUT || desc.contains("TIMED_OUT", true) -> PageErrorKind.TIMEOUT
+                                                            desc.contains("BLOCKED", true) -> PageErrorKind.BLOCKED
+                                                            else -> PageErrorKind.GENERIC
+                                                        }
+                                                        tab.errorMessage = when (tab.errorKind) {
+                                                            PageErrorKind.OFFLINE -> "You appear to be offline or the site couldn't be found."
+                                                            PageErrorKind.TIMEOUT -> "The server took too long to respond."
+                                                            PageErrorKind.BLOCKED -> "This request was blocked by Shield or the network."
+                                                            else -> desc.ifBlank { "Unable to load this page." }
+                                                        }
                                                     }
                                                 }
 
@@ -912,11 +1084,9 @@ fun BrowserScreen(
                                                 ) {
                                                     handler?.cancel()
                                                     tab.isLoading = false
-                                                    Toast.makeText(
-                                                        ctx,
-                                                        "Blocked insecure connection (invalid SSL certificate).",
-                                                        Toast.LENGTH_SHORT
-                                                    ).show()
+                                                    tab.errorUrl = error?.url ?: tab.url
+                                                    tab.errorKind = PageErrorKind.SSL
+                                                    tab.errorMessage = "The site's security certificate is invalid or expired. Connection was stopped to protect you."
                                                 }
                                             }
 
@@ -926,9 +1096,7 @@ fun BrowserScreen(
                                                 }
 
                                                 override fun onReceivedTitle(view: WebView?, title: String?) {
-                                                    if (!title.isNullOrBlank()) {
-                                                        tab.title = title
-                                                    }
+                                                    if (!title.isNullOrBlank()) tab.title = title
                                                 }
 
                                                 override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
@@ -945,36 +1113,21 @@ fun BrowserScreen(
                                                     exitFullscreen()
                                                 }
 
-                                                override fun onJsAlert(
-                                                    view: WebView?,
-                                                    url: String?,
-                                                    message: String?,
-                                                    result: JsResult?
-                                                ): Boolean {
+                                                override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
                                                     if (result == null) return false
                                                     jsDialog?.result?.cancel()
-                                                    jsDialog = JsDialogState(message.orEmpty(), isConfirm = false, result = result)
+                                                    jsDialog = JsDialogState(message.orEmpty(), false, result)
                                                     return true
                                                 }
 
-                                                override fun onJsConfirm(
-                                                    view: WebView?,
-                                                    url: String?,
-                                                    message: String?,
-                                                    result: JsResult?
-                                                ): Boolean {
+                                                override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
                                                     if (result == null) return false
                                                     jsDialog?.result?.cancel()
-                                                    jsDialog = JsDialogState(message.orEmpty(), isConfirm = true, result = result)
+                                                    jsDialog = JsDialogState(message.orEmpty(), true, result)
                                                     return true
                                                 }
 
-                                                override fun onJsBeforeUnload(
-                                                    view: WebView?,
-                                                    url: String?,
-                                                    message: String?,
-                                                    result: JsResult?
-                                                ): Boolean {
+                                                override fun onJsBeforeUnload(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
                                                     result?.confirm()
                                                     return true
                                                 }
@@ -1009,25 +1162,16 @@ fun BrowserScreen(
                                                 ): Boolean {
                                                     val parent = view ?: return false
                                                     val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-
                                                     if (!isUserGesture && latestPopupBlocker) {
                                                         latestOnPopupBlocked()
                                                         return false
                                                     }
-
-                                                    // Fast path if WebView already knows the clicked link URL
                                                     val hitUrl = parent.hitTestResult.extra
                                                     if (!hitUrl.isNullOrBlank()) {
                                                         if (PopupBlocker.isExternalAppScheme(hitUrl)) {
-                                                            if (latestBlockExternalApps) {
-                                                                latestOnExternalAppBlocked()
-                                                            } else {
-                                                                runCatching {
-                                                                    ctx.startActivity(
-                                                                        Intent(Intent.ACTION_VIEW, Uri.parse(hitUrl))
-                                                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                                    )
-                                                                }
+                                                            if (latestBlockExternalApps) latestOnExternalAppBlocked()
+                                                            else runCatching {
+                                                                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(hitUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                                             }
                                                             return false
                                                         }
@@ -1036,47 +1180,31 @@ fun BrowserScreen(
                                                             return false
                                                         }
                                                         if (DownloadInterceptor.isHttpUrl(hitUrl)) {
-                                                            createNewTab(hitUrl, switchTo = true)
+                                                            createNewTab(hitUrl, isPrivate = tab.isPrivate, switchTo = true)
                                                         }
                                                         return false
                                                     }
 
-                                                    // Inspect JS-opened target URL in a short-lived WebView
                                                     val tempWebView = WebView(parent.context)
                                                     tempWebView.webViewClient = object : WebViewClient() {
-                                                        override fun shouldOverrideUrlLoading(
-                                                            tmp: WebView?,
-                                                            req: WebResourceRequest?
-                                                        ): Boolean {
+                                                        override fun shouldOverrideUrlLoading(tmp: WebView?, req: WebResourceRequest?): Boolean {
                                                             val target = req?.url?.toString()
                                                             if (PopupBlocker.isExternalAppScheme(target)) {
-                                                                if (latestBlockExternalApps) {
-                                                                    latestOnExternalAppBlocked()
-                                                                } else if (!target.isNullOrBlank()) {
-                                                                    runCatching {
-                                                                        ctx.startActivity(
-                                                                            Intent(Intent.ACTION_VIEW, Uri.parse(target))
-                                                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                                        )
-                                                                    }
+                                                                if (latestBlockExternalApps) latestOnExternalAppBlocked()
+                                                                else if (!target.isNullOrBlank()) runCatching {
+                                                                    ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                                                 }
                                                             } else if (latestPopupBlocker && PopupBlocker.shouldBlockPopup(target, parent.url, isUserGesture)) {
                                                                 latestOnPopupBlocked()
                                                             } else if (!target.isNullOrBlank() && DownloadInterceptor.isHttpUrl(target)) {
-                                                                createNewTab(target, switchTo = true)
+                                                                createNewTab(target, isPrivate = tab.isPrivate, switchTo = true)
                                                             }
-                                                            tmp?.post {
-                                                                tmp.stopLoading()
-                                                                tmp.destroy()
-                                                            }
+                                                            tmp?.post { tmp.stopLoading(); tmp.destroy() }
                                                             return true
                                                         }
 
                                                         override fun onPageStarted(tmp: WebView?, url: String?, favicon: Bitmap?) {
-                                                            tmp?.post {
-                                                                tmp.stopLoading()
-                                                                tmp.destroy()
-                                                            }
+                                                            tmp?.post { tmp.stopLoading(); tmp.destroy() }
                                                         }
                                                     }
                                                     transport.webView = tempWebView
@@ -1091,25 +1219,25 @@ fun BrowserScreen(
                                     },
                                     update = { view ->
                                         view.settings.javaScriptCanOpenWindowsAutomatically = !popupBlockerEnabled
-                                        if (tab.appliedDesktopMode != isDesktopMode && tab.defaultMobileUa.isNotBlank()) {
-                                            tab.appliedDesktopMode = isDesktopMode
+                                        if (tab.appliedDesktopMode != tab.isDesktopMode && tab.defaultMobileUa.isNotBlank()) {
+                                            tab.appliedDesktopMode = tab.isDesktopMode
                                             view.settings.userAgentString =
-                                                if (isDesktopMode) DESKTOP_USER_AGENT else tab.defaultMobileUa
+                                                if (tab.isDesktopMode) DESKTOP_USER_AGENT else tab.defaultMobileUa
                                             tab.errorMessage = null
+                                            tab.errorKind = null
                                             view.reload()
                                         }
                                     },
                                     onRelease = { view ->
                                         view.stopLoading()
-                                        if (tab.webView === view) {
-                                            tab.webView = null
-                                        }
+                                        if (tab.webView === view) tab.webView = null
                                         view.destroy()
                                     }
                                 )
 
-                                // Error Overlay with Retry
+                                // Clear, human-readable Error Interstitial (Offline / Timeout / SSL / Blocked)
                                 tab.errorMessage?.let { errMsg ->
+                                    val kind = tab.errorKind ?: PageErrorKind.GENERIC
                                     Surface(
                                         color = MaterialTheme.colorScheme.background,
                                         modifier = Modifier.fillMaxSize()
@@ -1122,41 +1250,61 @@ fun BrowserScreen(
                                             horizontalAlignment = Alignment.CenterHorizontally
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.ErrorOutline,
-                                                contentDescription = "Page failed to load",
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(48.dp)
+                                                imageVector = when (kind) {
+                                                    PageErrorKind.OFFLINE -> Icons.Rounded.WifiOff
+                                                    PageErrorKind.SSL -> Icons.Rounded.Shield
+                                                    else -> Icons.Rounded.ErrorOutline
+                                                },
+                                                contentDescription = null,
+                                                tint = if (kind == PageErrorKind.SSL) tc.warning else tc.danger,
+                                                modifier = Modifier.size(44.dp)
                                             )
                                             Text(
-                                                text = "Page could not load",
+                                                text = when (kind) {
+                                                    PageErrorKind.OFFLINE -> "No connection"
+                                                    PageErrorKind.TIMEOUT -> "Timed out"
+                                                    PageErrorKind.SSL -> "Connection isn't private"
+                                                    PageErrorKind.BLOCKED -> "Request blocked"
+                                                    PageErrorKind.GENERIC -> "Couldn't load page"
+                                                },
                                                 style = MaterialTheme.typography.titleMedium,
-                                                color = MaterialTheme.colorScheme.onBackground,
-                                                modifier = Modifier.padding(top = 16.dp)
+                                                modifier = Modifier.padding(top = 14.dp)
                                             )
                                             Text(
                                                 text = errMsg,
                                                 style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = tc.textMuted,
                                                 textAlign = TextAlign.Center,
                                                 modifier = Modifier.padding(top = 6.dp)
                                             )
                                             Row(
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                                 modifier = Modifier.padding(top = 20.dp)
                                             ) {
-                                                OutlinedButton(onClick = {
-                                                    tab.errorMessage = null
-                                                    tab.url = START_PAGE_URL
-                                                    tab.title = "New Tab"
-                                                }) {
-                                                    Text("Home")
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        tab.errorMessage = null
+                                                        tab.errorKind = null
+                                                        tab.syncUrl(START_PAGE_URL)
+                                                        tab.title = "New Tab"
+                                                    },
+                                                    shape = RoundedCornerShape(999.dp)
+                                                ) {
+                                                    Text("New tab")
                                                 }
-                                                Button(onClick = {
-                                                    val retry = tab.errorUrl.ifBlank { tab.url }
-                                                    tab.errorMessage = null
-                                                    tab.webView?.loadUrl(retry)
-                                                }) {
-                                                    Text("Retry")
+                                                if (kind != PageErrorKind.SSL) {
+                                                    Button(
+                                                        onClick = {
+                                                            val retry = tab.errorUrl.ifBlank { tab.url }
+                                                            tab.errorMessage = null
+                                                            tab.errorKind = null
+                                                            tab.webView?.loadUrl(retry)
+                                                        },
+                                                        shape = RoundedCornerShape(999.dp),
+                                                        colors = ButtonDefaults.buttonColors(containerColor = tc.accent, contentColor = tc.onAccent)
+                                                    ) {
+                                                        Text("Retry", fontWeight = FontWeight.Bold)
+                                                    }
                                                 }
                                             }
                                         }
@@ -1166,210 +1314,339 @@ fun BrowserScreen(
                         }
                     }
                 }
-            }
 
-            // Bottom Mobile Browser Navigation Strip (Back, Forward, Home, Tabs [N], Reload/Stop)
-            Surface(color = MaterialTheme.colorScheme.surface) {
-                Column {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Row(
+                // Floating Volt Grab Chip when sniffer detects real downloadable files!
+                val primarySniffed = activeTab.sniffedResources.firstOrNull { !it.isStreamPlaylist }
+                    ?: activeTab.sniffedResources.firstOrNull()
+                if (primarySniffed != null && !isStartPage && customFullscreenView == null) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (primarySniffed.isStreamPlaylist) MaterialTheme.colorScheme.surface else tc.accent,
+                        border = if (primarySniffed.isStreamPlaylist) BorderStroke(1.dp, tc.warning) else null,
+                        shadowElevation = 6.dp,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .padding(horizontal = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(
-                            onClick = {
-                                activeTab.errorMessage = null
-                                activeTab.webView?.goBack()
-                            },
-                            enabled = activeTab.canGoBack,
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", modifier = Modifier.size(20.dp))
-                        }
-
-                        IconButton(
-                            onClick = {
-                                activeTab.errorMessage = null
-                                activeTab.webView?.goForward()
-                            },
-                            enabled = activeTab.canGoForward,
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Forward", modifier = Modifier.size(20.dp))
-                        }
-
-                        IconButton(
-                            onClick = {
-                                activeTab.errorMessage = null
-                                activeTab.url = START_PAGE_URL
-                                activeTab.title = "New Tab"
-                                activeTab.isLoading = false
-                                addressInput = ""
-                            },
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Icon(Icons.Rounded.Home, contentDescription = "Home", modifier = Modifier.size(20.dp))
-                        }
-
-                        // Tab Switcher Badge [N]
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clickable { showTabsSheet = true },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.onSurfaceVariant),
-                                color = Color.Transparent,
-                                modifier = Modifier.size(22.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = if (tabs.size > 99) "99" else tabs.size.toString(),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 18.dp, vertical = 12.dp)
+                            .clickable {
+                                if (sniffedCount == 1 && !primarySniffed.isStreamPlaylist) {
+                                    val ua = activeTab.webView?.settings?.userAgentString.orEmpty()
+                                    onDownloadCaptured(
+                                        DownloadInterceptor.buildCapturedDownload(
+                                            url = primarySniffed.url,
+                                            userAgent = ua,
+                                            contentDisposition = null,
+                                            mimeType = null,
+                                            contentLength = -1L,
+                                            referer = primarySniffed.referer
+                                        ).copy(suggestedFileName = primarySniffed.fileName)
                                     )
+                                } else {
+                                    showSnifferSheet = true
                                 }
                             }
-                        }
-
-                        IconButton(
-                            onClick = {
-                                if (activeTab.url == START_PAGE_URL) return@IconButton
-                                if (activeTab.isLoading) {
-                                    activeTab.webView?.stopLoading()
-                                } else {
-                                    activeTab.errorMessage = null
-                                    activeTab.webView?.reload()
-                                }
-                            },
-                            enabled = activeTab.url != START_PAGE_URL,
-                            modifier = Modifier.size(38.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
                             Icon(
-                                imageVector = if (activeTab.isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
-                                contentDescription = if (activeTab.isLoading) "Stop" else "Reload",
-                                modifier = Modifier.size(20.dp)
+                                imageVector = Icons.Rounded.Bolt,
+                                contentDescription = null,
+                                tint = if (primarySniffed.isStreamPlaylist) tc.warning else tc.onAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (sniffedCount == 1) {
+                                    "Grab · ${primarySniffed.fileName}"
+                                } else {
+                                    "Grab · $sniffedCount files found"
+                                },
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = if (primarySniffed.isStreamPlaylist) MaterialTheme.colorScheme.onSurface else tc.onAccent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
+            }
+
+            // Slim 48dp Browser Bar (Back, Forward, Share, Tabs [N], Menu) — only on live web pages
+            AnimatedVisibility(
+                visible = !isStartPage && !chromeHidden && customFullscreenView == null,
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut()
+            ) {
+                Surface(color = MaterialTheme.colorScheme.background) {
+                    Column {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    activeTab.errorMessage = null
+                                    activeTab.errorKind = null
+                                    activeTab.webView?.goBack()
+                                },
+                                enabled = activeTab.canGoBack,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", modifier = Modifier.size(20.dp))
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    activeTab.errorMessage = null
+                                    activeTab.errorKind = null
+                                    activeTab.webView?.goForward()
+                                },
+                                enabled = activeTab.canGoForward,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Forward", modifier = Modifier.size(20.dp))
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    if (activeTab.url.startsWith("http")) {
+                                        val share = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_SUBJECT, activeTab.title)
+                                            putExtra(Intent.EXTRA_TEXT, activeTab.url)
+                                        }
+                                        runCatching { context.startActivity(Intent.createChooser(share, "Share link")) }
+                                    }
+                                },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(Icons.Rounded.Share, contentDescription = "Share", modifier = Modifier.size(19.dp))
+                            }
+
+                            // Tab switcher badge
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clickable {
+                                        captureSnapshot(activeTab)
+                                        showTabsOverlay = true
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(7.dp),
+                                    border = BorderStroke(
+                                        1.5.dp,
+                                        if (activeTab.isPrivate) tc.privateAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                                    ),
+                                    color = Color.Transparent,
+                                    modifier = Modifier.size(22.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = if (tabs.size > 99) "99" else tabs.size.toString(),
+                                            style = MaterialTheme.typography.labelSmall.merge(TabularStyle).copy(fontWeight = FontWeight.Bold),
+                                            color = if (activeTab.isPrivate) tc.privateAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Clean overflow menu
+                            Box {
+                                IconButton(onClick = { showOverflowMenu = true }, modifier = Modifier.size(40.dp)) {
+                                    Icon(Icons.Rounded.MoreVert, contentDescription = "Menu", modifier = Modifier.size(20.dp))
+                                }
+                                DropdownMenu(
+                                    expanded = showOverflowMenu,
+                                    onDismissRequest = { showOverflowMenu = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("New tab") },
+                                        leadingIcon = { Icon(Icons.Rounded.Add, null) },
+                                        onClick = { showOverflowMenu = false; createNewTab(START_PAGE_URL) }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("New private tab") },
+                                        leadingIcon = { Icon(Icons.Rounded.VisibilityOff, null) },
+                                        onClick = { showOverflowMenu = false; createNewTab(START_PAGE_URL, isPrivate = true) }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Paste link to grab") },
+                                        leadingIcon = { Icon(Icons.Rounded.Link, null) },
+                                        onClick = { showOverflowMenu = false; onOpenAddUrl("") }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (isBookmarked) "Remove bookmark" else "Bookmark") },
+                                        leadingIcon = { Icon(if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, null) },
+                                        onClick = { showOverflowMenu = false; onToggleBookmark(activeTab.title, activeTab.url) }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Bookmarks") },
+                                        leadingIcon = { Icon(Icons.Rounded.Bookmark, null) },
+                                        onClick = { showOverflowMenu = false; showBookmarksSheet = true }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("History") },
+                                        leadingIcon = { Icon(Icons.Rounded.History, null) },
+                                        onClick = { showOverflowMenu = false; showHistorySheet = true }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Find in page") },
+                                        leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                                        onClick = { showOverflowMenu = false; showFindBar = true }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (activeTab.isDesktopMode) "Mobile site" else "Desktop site") },
+                                        leadingIcon = { Icon(Icons.Rounded.DesktopWindows, null) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            val next = !activeTab.isDesktopMode
+                                            activeTab.isDesktopMode = next
+                                            if (activeFullHost.contains('.')) {
+                                                onHostDesktopModeChange(activeFullHost, next)
+                                            }
+                                            if (!activeTab.isPrivate) persistNormalTabs()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Detected files ($sniffedCount)") },
+                                        leadingIcon = { Icon(Icons.Rounded.Bolt, null) },
+                                        onClick = { showOverflowMenu = false; showSnifferSheet = true }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Clear data") },
+                                        leadingIcon = { Icon(Icons.Rounded.DeleteSweep, null) },
+                                        onClick = { showOverflowMenu = false; showClearDataDialog = true }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Settings") },
+                                        leadingIcon = { Icon(Icons.Rounded.Settings, null) },
+                                        onClick = { showOverflowMenu = false; onOpenSettings() }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Auto-focus address field when triggered from Home hero pill
+        LaunchedEffect(isAddressFocused) {
+            if (isAddressFocused) {
+                runCatching { addressFocusRequester.requestFocus() }
             }
         }
 
         // HTML5 Fullscreen Video Overlay
         customFullscreenView?.let { fsView ->
             AndroidView(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black),
+                modifier = Modifier.fillMaxSize().background(Color.Black),
                 factory = { ctx ->
                     FrameLayout(ctx).apply {
                         setBackgroundColor(android.graphics.Color.BLACK)
                         (fsView.parent as? ViewGroup)?.removeView(fsView)
-                        addView(
-                            fsView,
-                            FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                        )
+                        addView(fsView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                     }
                 },
-                onRelease = { container ->
-                    container.removeAllViews()
-                }
+                onRelease = { container -> container.removeAllViews() }
             )
         }
     }
 
-    // Long-press link / image menu (explicitly download ANY link with TurboDM!)
+    // Long-press link options (shows host clearly + Download, New tab, Copy, Share)
     longPressedUrl?.let { targetUrl ->
         AlertDialog(
             onDismissRequest = { longPressedUrl = null },
-            title = { Text("Link Options") },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(24.dp),
+            title = { Text(cleanHost(targetUrl), maxLines = 1, overflow = TextOverflow.Ellipsis) },
             text = {
                 Text(
                     text = targetUrl,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = tc.textMuted,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
             },
             confirmButton = {
-                Button(onClick = {
-                    val ua = activeTab.webView?.settings?.userAgentString.orEmpty()
-                    val referer = activeTab.url.takeIf { it.startsWith("http") }
-                    longPressedUrl = null
-                    onDownloadCaptured(
-                        DownloadInterceptor.buildCapturedDownload(
-                            url = targetUrl,
-                            userAgent = ua,
-                            contentDisposition = null,
-                            mimeType = null,
-                            contentLength = -1L,
-                            referer = referer
+                Button(
+                    onClick = {
+                        val ua = activeTab.webView?.settings?.userAgentString.orEmpty()
+                        val referer = activeTab.url.takeIf { it.startsWith("http") }
+                        longPressedUrl = null
+                        onDownloadCaptured(
+                            DownloadInterceptor.buildCapturedDownload(
+                                url = targetUrl,
+                                userAgent = ua,
+                                contentDisposition = null,
+                                mimeType = null,
+                                contentLength = -1L,
+                                referer = referer
+                            )
                         )
-                    )
-                }) {
-                    Text("Download")
+                    },
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = tc.accent, contentColor = tc.onAccent)
+                ) {
+                    Text("Grab", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     TextButton(onClick = {
                         longPressedUrl = null
-                        createNewTab(targetUrl, switchTo = true)
-                    }) {
-                        Text("New Tab")
-                    }
+                        createNewTab(targetUrl, isPrivate = activeTab.isPrivate, switchTo = true)
+                    }) { Text("New tab") }
                     TextButton(onClick = {
                         clipboard.setText(AnnotatedString(targetUrl))
                         longPressedUrl = null
-                        Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
-                    }) {
-                        Text("Copy")
-                    }
+                        onShowMessage("Link copied")
+                    }) { Text("Copy") }
                 }
             }
         )
     }
 
-    // JS Alert / Confirm Dialog
+    // JS Alert / Confirm dialog
     jsDialog?.let { activeDialog ->
         AlertDialog(
-            onDismissRequest = {
-                activeDialog.result.cancel()
-                jsDialog = null
-            },
+            onDismissRequest = { activeDialog.result.cancel(); jsDialog = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(24.dp),
             title = { Text(activeHost, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             text = { Text(activeDialog.message) },
             confirmButton = {
-                TextButton(onClick = {
-                    activeDialog.result.confirm()
-                    jsDialog = null
-                }) {
-                    Text("OK")
+                TextButton(onClick = { activeDialog.result.confirm(); jsDialog = null }) {
+                    Text("OK", color = tc.accent)
                 }
             },
             dismissButton = if (activeDialog.isConfirm) {
-                {
-                    TextButton(onClick = {
-                        activeDialog.result.cancel()
-                        jsDialog = null
-                    }) {
-                        Text("Cancel")
-                    }
-                }
-            } else {
-                null
-            }
+                { TextButton(onClick = { activeDialog.result.cancel(); jsDialog = null }) { Text("Cancel") } }
+            } else null
+        )
+    }
+
+    if (showClearDataDialog) {
+        ClearBrowsingDataDialog(
+            activeHost = activeFullHost.takeIf { it.contains('.') },
+            onClearThisSite = { host ->
+                onClearSiteData(host)
+                activeTab.webView?.reload()
+            },
+            onClearEverything = {
+                tabs.forEach { it.webView?.clearCache(true) }
+                onClearAllBrowsingData()
+            },
+            onDismiss = { showClearDataDialog = false }
         )
     }
 
@@ -1381,33 +1658,56 @@ fun BrowserScreen(
             adBlockerEnabled = adBlockerEnabled,
             popupBlockerEnabled = popupBlockerEnabled,
             blockExternalApps = blockExternalApps,
-            isDesktopMode = isDesktopMode,
+            isDesktopMode = activeTab.isDesktopMode,
             blockedAdsCount = blockedAdsCount,
             blockedPopupsCount = blockedPopupsCount,
             blockedAppsCount = blockedAppsCount,
             adBlockStats = adBlockStats,
             onToggleSiteShield = { allowlisted ->
-                adBlockEngine.setSiteAllowlisted(activeHost, allowlisted)
-                siteAllowlistVersion[activeHost] = allowlisted
+                adBlockEngine.setSiteAllowlisted(activeFullHost, allowlisted)
+                siteAllowlistVersion[activeFullHost] = allowlisted
                 activeTab.webView?.reload()
             },
             onAdBlockerChange = onAdBlockerChange,
             onPopupBlockerChange = onPopupBlockerChange,
             onBlockExternalAppsChange = onBlockExternalAppsChange,
-            onDesktopModeChange = { isDesktopMode = it },
+            onDesktopModeChange = { next ->
+                activeTab.isDesktopMode = next
+                if (activeFullHost.contains('.')) {
+                    onHostDesktopModeChange(activeFullHost, next)
+                }
+                if (!activeTab.isPrivate) persistNormalTabs()
+            },
             onUpdateAdBlockLists = onUpdateAdBlockLists,
             onDismiss = { showShieldSheet = false }
         )
     }
 
-    if (showTabsSheet) {
-        TabsBottomSheet(
-            tabs = tabs.map { TabSummary(it.id, it.title, it.url, it.isLoading) },
+    if (showTabsOverlay) {
+        // Trigger recomposition when snapshotVersion updates
+        @Suppress("UNUSED_EXPRESSION")
+        snapshotVersion
+        TabsGridOverlay(
+            tabs = tabs.map {
+                TabSummary(
+                    id = it.id,
+                    title = it.title,
+                    url = it.url,
+                    isLoading = it.isLoading,
+                    isPrivate = it.isPrivate,
+                    snapshot = snapshotCache.get(it.id)
+                )
+            },
             activeTabId = activeTab.id,
-            onSelectTab = { activeTabId = it },
+            onSelectTab = { newId ->
+                activeTabId = newId
+                chromeHidden = false
+                persistNormalTabs()
+            },
             onCloseTab = { closeTab(it) },
-            onNewTab = { createNewTab(START_PAGE_URL, switchTo = true) },
-            onDismiss = { showTabsSheet = false }
+            onCloseAllInLane = { closeAllInLane(it) },
+            onNewTab = { isPrivate -> createNewTab(START_PAGE_URL, isPrivate = isPrivate, switchTo = true) },
+            onDismiss = { showTabsOverlay = false }
         )
     }
 
@@ -1415,16 +1715,22 @@ fun BrowserScreen(
         SnifferBottomSheet(
             resources = activeTab.sniffedResources.toList(),
             onDownload = { resource ->
-                val ua = activeTab.webView?.settings?.userAgentString.orEmpty()
-                val captured = DownloadInterceptor.buildCapturedDownload(
-                    url = resource.url,
-                    userAgent = ua,
-                    contentDisposition = null,
-                    mimeType = null,
-                    contentLength = -1L,
-                    referer = resource.referer
-                ).copy(suggestedFileName = resource.fileName)
-                onDownloadCaptured(captured)
+                if (resource.isStreamPlaylist) {
+                    clipboard.setText(AnnotatedString(resource.url))
+                    onShowMessage("Stream playlist URL copied")
+                } else {
+                    val ua = activeTab.webView?.settings?.userAgentString.orEmpty()
+                    onDownloadCaptured(
+                        DownloadInterceptor.buildCapturedDownload(
+                            url = resource.url,
+                            userAgent = ua,
+                            contentDisposition = null,
+                            mimeType = null,
+                            contentLength = -1L,
+                            referer = resource.referer
+                        ).copy(suggestedFileName = resource.fileName)
+                    )
+                }
             },
             onClear = { activeTab.sniffedResources.clear() },
             onDismiss = { showSnifferSheet = false }
@@ -1439,6 +1745,20 @@ fun BrowserScreen(
             onDismiss = { showBookmarksSheet = false }
         )
     }
+
+    if (showHistorySheet) {
+        HistoryBottomSheet(
+            history = history,
+            onOpenUrl = { navigateActiveTab(it) },
+            onClearHistory = onClearHistory,
+            onDismiss = { showHistorySheet = false }
+        )
+    }
+}
+
+private fun extractHostOrNull(url: String?): String? {
+    if (url.isNullOrBlank() || url.startsWith("turbodm://")) return null
+    return runCatching { Uri.parse(url).host }.getOrNull()
 }
 
 private fun cleanMobileUserAgent(rawUa: String): String {
@@ -1449,7 +1769,7 @@ private fun cleanMobileUserAgent(rawUa: String): String {
         .trim()
 }
 
-private fun resolveUrlOrSearch(input: String): String {
+private fun resolveUrlOrSearch(input: String, engine: SearchEngine): String {
     if (input.startsWith("http://", ignoreCase = true) || input.startsWith("https://", ignoreCase = true)) {
         return input
     }
@@ -1458,6 +1778,6 @@ private fun resolveUrlOrSearch(input: String): String {
     return if (looksLikeDomain) {
         "https://$input"
     } else {
-        "https://www.google.com/search?q=${Uri.encode(input)}"
+        "${engine.searchUrlPrefix}${Uri.encode(input)}"
     }
 }

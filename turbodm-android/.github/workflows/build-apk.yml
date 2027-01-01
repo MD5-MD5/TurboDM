@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - redesign
   workflow_dispatch:
 
 permissions:
@@ -46,6 +47,27 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
+      - name: Cache Persistent Debug Keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: turbodm-debug-keystore-v1
+
+      - name: Restore Persistent Signing Keystore (optional secret)
+        id: keystore
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.TURBODM_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/turbodm.jks"
+            echo "path=$RUNNER_TEMP/turbodm.jks" >> "$GITHUB_OUTPUT"
+            echo "Using persistent TURBODM_KEYSTORE_B64 secret for upgrades."
+          else
+            echo "path=" >> "$GITHUB_OUTPUT"
+            echo "No TURBODM_KEYSTORE_B64 secret configured; reusing cached debug.keystore."
+          fi
+
       - name: Set up Gradle 8.11.1
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -54,6 +76,13 @@ jobs:
 
       - name: Build Debug APK
         working-directory: ${{ steps.detect_dir.outputs.project_dir }}
+        env:
+          VERSION_CODE: ${{ github.run_number }}0
+          VERSION_NAME: 2.0.${{ github.run_number }}
+          TURBODM_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
+          TURBODM_STORE_PASS: ${{ secrets.TURBODM_STORE_PASS }}
+          TURBODM_KEY_ALIAS: ${{ secrets.TURBODM_KEY_ALIAS }}
+          TURBODM_KEY_PASS: ${{ secrets.TURBODM_KEY_PASS }}
         run: gradle assembleDebug --stacktrace --no-daemon
 
       - name: Prepare Release APK Artifacts
@@ -66,12 +95,19 @@ jobs:
             exit 1
           fi
           mkdir -p release-output
-          VERSION_TAG="v1.0.${{ github.run_number }}"
-          APK_NAME="TurboDM-${VERSION_TAG}-debug.apk"
+          if [ "${{ github.ref_name }}" = "main" ]; then
+            VERSION_TAG="v2.0.${{ github.run_number }}"
+            IS_PRERELEASE="false"
+          else
+            VERSION_TAG="v2.0.${{ github.run_number }}-redesign"
+            IS_PRERELEASE="true"
+          fi
+          APK_NAME="TurboDM-${VERSION_TAG}.apk"
           cp "$SRC_APK" "release-output/${APK_NAME}"
           cp "$SRC_APK" "release-output/TurboDM-latest.apk"
           echo "version_tag=${VERSION_TAG}" >> "$GITHUB_OUTPUT"
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
           ls -lh release-output/
 
       - name: Upload APK as Workflow Artifact
@@ -88,20 +124,23 @@ jobs:
           tag_name: ${{ steps.prepare_apk.outputs.version_tag }}
           name: TurboDM ${{ steps.prepare_apk.outputs.version_tag }}
           body: |
-            Automated debug APK build for **TurboDM** (commit `${{ github.sha }}`).
+            Automated APK build for **TurboDM 2.0** (branch `${{ github.ref_name }}`, commit `${{ github.sha }}`).
+
+            ### What's New in 2.0
+            - **Obsidian + Volt design system** with 4 calm destinations: **Now**, **Browse**, **Library**, **You**
+            - **Now**: live tabular speed hero, 1:1 parallel strand meter from real chunks, 60s sparkline, separate **Needs Attention** section for failed downloads
+            - **Browse**: scroll-hiding omnibox with clean host display, floating **Grab** chip, 2-column visual Tabs grid with snapshots & **Private** lane, omnibox autocomplete, per-site Desktop mode, tab & history persistence
+            - **Grab**: Eco (4) / Balanced (16) / Turbo (32) presets, collapsible Details, single **Accelerate** action, non-blocking snackbar with **View**
+            - **Library**: category filters, search/sort, honest size/duration/avg-speed receipts, built-in **Media3 ExoPlayer** for videos & audio, disk-aware Delete confirm
+            - **Android Share target** (`ACTION_SEND` / `ACTION_VIEW`), **in-app GitHub Releases update checker**, non-destructive Room migration `v1 → v2`, dynamic `versionCode`, and cached persistent signing keystore
 
             ### Install on Android
-            1. Tap **${{ steps.prepare_apk.outputs.apk_name }}** below to download onto your phone.
-            2. Open the downloaded file and allow installing unknown apps if prompted.
-            3. Grant notification permission on Android 13+ so live download speed & Pause/Cancel controls appear in the status bar.
-
-            ### Highlights
-            - Built-in mini browser with popup/redirect blocker & 100% automatic download capture
-            - Up to 32 parallel byte-range connections with Room-persisted Pause/Resume
-            - Auto-sorted saves into `Downloads/TurboDM/{Videos,Music,APKs,Documents,Archives,Other}`
+            1. Tap **${{ steps.prepare_apk.outputs.apk_name }}** below to download.
+            2. Open and install (allow unknown apps if prompted).
+            3. Note: If upgrading from `v1.0.5` (which had an uncached debug signing key), Android may require one final clean uninstall before 2.0+ updates install smoothly in place.
           draft: false
-          prerelease: false
-          make_latest: 'true'
+          prerelease: ${{ steps.prepare_apk.outputs.is_prerelease }}
+          make_latest: ${{ steps.prepare_apk.outputs.is_prerelease == 'false' }}
           files: |
             release-output/${{ steps.prepare_apk.outputs.apk_name }}
             release-output/TurboDM-latest.apk

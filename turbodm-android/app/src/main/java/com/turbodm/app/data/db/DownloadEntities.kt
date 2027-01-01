@@ -118,3 +118,28 @@ data class BookmarkEntity(
     val url: String,
     val createdAt: Long
 )
+
+@Entity(
+    tableName = "browsing_history",
+    indices = [Index(value = ["visitedAt"]), Index(value = ["url"], unique = true)]
+)
+data class HistoryEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    val title: String,
+    val url: String,
+    val host: String,
+    val visitedAt: Long
+)
+
+@Entity(tableName = "saved_tabs")
+data class SavedTabEntity(
+    @PrimaryKey
+    val id: Long,
+    val title: String,
+    val url: String,
+    val isDesktopMode: Boolean,
+    val isActive: Boolean,
+    val position: Int,
+    val updatedAt: Long
+)

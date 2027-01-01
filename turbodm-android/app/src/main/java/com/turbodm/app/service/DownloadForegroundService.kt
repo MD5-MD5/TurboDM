@@ -95,7 +95,7 @@ class DownloadForegroundService : android.app.Service() {
                     val detail = buildString {
                         append(FilenameUtils.formatSpeed(totalSpeed))
                         if (activeThreads > 0) {
-                            append(" · $activeThreads threads")
+                            append(" · $activeThreads strands")
                         }
                         if (queued.isNotEmpty()) {
                             append(" · ${queued.size} queued")

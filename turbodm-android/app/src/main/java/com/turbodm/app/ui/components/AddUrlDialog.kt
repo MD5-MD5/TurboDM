@@ -1,16 +1,24 @@
 package com.turbodm.app.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -25,8 +33,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.turbodm.app.browser.DownloadInterceptor
+import com.turbodm.app.ui.theme.LocalTurboColors
 
 @Composable
 fun AddUrlDialog(
@@ -34,22 +44,24 @@ fun AddUrlDialog(
     onConfirm: (url: String, customFileName: String?, referer: String?) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val tc = LocalTurboColors.current
     val clipboard = LocalClipboardManager.current
     var urlInput by remember(initialUrl) { mutableStateOf(initialUrl) }
     var fileNameInput by remember { mutableStateOf("") }
     var refererInput by remember { mutableStateOf("") }
+    var showAdvanced by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Rounded.Link,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(
+                text = "Paste link",
+                style = MaterialTheme.typography.titleLarge
             )
         },
-        title = { Text("Add Download URL") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
@@ -58,11 +70,11 @@ fun AddUrlDialog(
                         urlInput = it
                         validationError = null
                     },
-                    label = { Text("Download URL") },
                     placeholder = { Text("https://example.com/file.zip") },
                     isError = validationError != null,
                     supportingText = validationError?.let { msg -> { Text(msg) } },
                     singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
                     trailingIcon = {
                         IconButton(
                             onClick = {
@@ -75,40 +87,54 @@ fun AddUrlDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ContentPaste,
-                                contentDescription = "Paste URL"
+                                contentDescription = "Paste",
+                                tint = tc.accent
                             )
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                OutlinedTextField(
-                    value = fileNameInput,
-                    onValueChange = { fileNameInput = it },
-                    label = { Text("File name (optional)") },
-                    placeholder = { Text("Auto-detected from server") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = refererInput,
-                    onValueChange = { refererInput = it },
-                    label = { Text("Referer URL (optional)") },
-                    placeholder = { Text("For protected download links") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Start
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showAdvanced = !showAdvanced }
+                        .padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Tip: Paste any direct http/https file link. TurboDM will probe size & resume support automatically.",
+                        text = "Name & referer (optional)",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = tc.textMuted
                     )
+                    Icon(
+                        imageVector = if (showAdvanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = tc.textMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                AnimatedVisibility(visible = showAdvanced) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = fileNameInput,
+                            onValueChange = { fileNameInput = it },
+                            label = { Text("File name") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = refererInput,
+                            onValueChange = { refererInput = it },
+                            label = { Text("Referer URL") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
         },
@@ -128,7 +154,7 @@ fun AddUrlDialog(
                     }
 
                     if (!DownloadInterceptor.isHttpUrl(normalized)) {
-                        validationError = "Enter a valid http:// or https:// URL"
+                        validationError = "Enter a valid http:// or https:// link"
                         return@Button
                     }
 
@@ -137,16 +163,18 @@ fun AddUrlDialog(
                         fileNameInput.trim().takeIf { it.isNotEmpty() },
                         refererInput.trim().takeIf { it.isNotEmpty() }
                     )
-                }
+                },
+                shape = RoundedCornerShape(999.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = tc.accent, contentColor = tc.onAccent)
             ) {
-                Icon(imageVector = Icons.Rounded.Link, contentDescription = null)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Fetch")
+                Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(17.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Fetch", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text("Cancel", color = tc.textMuted)
             }
         }
     )
