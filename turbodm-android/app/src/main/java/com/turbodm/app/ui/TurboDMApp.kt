@@ -52,16 +52,21 @@ import com.turbodm.app.data.model.DownloadStatus
 import com.turbodm.app.ui.components.AddUrlDialog
 import com.turbodm.app.ui.components.DownloadCaptureSheet
 import com.turbodm.app.ui.components.MediaPlayerDialog
+import com.turbodm.app.browser.BraveLauncher
+import com.turbodm.app.ui.screens.BraveHubScreen
 import com.turbodm.app.ui.screens.BrowserScreen
 import com.turbodm.app.ui.screens.LibraryScreen
 import com.turbodm.app.ui.screens.NowScreen
 import com.turbodm.app.ui.screens.SettingsScreen
 import com.turbodm.app.ui.state.MainViewModel
 import com.turbodm.app.ui.theme.LocalTurboColors
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.ui.platform.LocalContext
 
 @Composable
 fun TurboDMApp(viewModel: MainViewModel) {
     val tc = LocalTurboColors.current
+    val context = LocalContext.current
     val selectedTab by viewModel.selectedTab.collectAsState()
     val showAddUrlDialog by viewModel.showAddUrlDialog.collectAsState()
     val addUrlPrefill by viewModel.addUrlPrefill.collectAsState()
@@ -82,6 +87,7 @@ fun TurboDMApp(viewModel: MainViewModel) {
 
     val snackbarHostState = remember { SnackbarHostState() }
     var browserChromeHidden by remember { mutableStateOf(false) }
+    var showBuiltInSniffer by remember { mutableStateOf(false) }
 
     val activeDownload = remember(downloads) {
         downloads.firstOrNull {
@@ -109,7 +115,15 @@ fun TurboDMApp(viewModel: MainViewModel) {
         }
     }
 
-    val showPillNav = selectedTab != MainViewModel.TAB_BROWSE || !browserChromeHidden
+    LaunchedEffect(pendingBrowserUrl) {
+        if (!pendingBrowserUrl.isNullOrBlank()) {
+            val url = pendingBrowserUrl!!
+            viewModel.consumePendingBrowserUrl()
+            BraveLauncher.openInCustomTab(context, url)
+        }
+    }
+
+    val showPillNav = !(selectedTab == MainViewModel.TAB_BROWSE && showBuiltInSniffer && browserChromeHidden)
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -117,54 +131,103 @@ fun TurboDMApp(viewModel: MainViewModel) {
         modifier = Modifier.fillMaxSize()
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-        // Keep BrowserScreen mounted so open WebViews survive tab switching
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(bottom = if (selectedTab == MainViewModel.TAB_BROWSE && showPillNav) 76.dp else 0.dp)
-                .zIndex(if (selectedTab == MainViewModel.TAB_BROWSE) 2f else 0f)
-                .alpha(if (selectedTab == MainViewModel.TAB_BROWSE) 1f else 0f)
-        ) {
-            BrowserScreen(
-                adBlockEngine = viewModel.adBlockEngine,
-                adBlockStats = adBlockStats,
-                popupBlockerEnabled = settings.popupBlockerEnabled,
-                adBlockerEnabled = settings.adBlockerEnabled,
-                blockExternalApps = settings.blockExternalApps,
-                searchEngine = settings.searchEngine,
-                desktopHosts = settings.desktopHosts,
-                blockedAdsCount = blockedAds,
-                blockedPopupsCount = blockedPopups,
-                blockedAppsCount = blockedApps,
-                bookmarks = bookmarks,
-                history = history,
-                activeDownload = activeDownload,
-                pendingExternalUrl = pendingBrowserUrl,
-                onConsumePendingExternalUrl = viewModel::consumePendingBrowserUrl,
-                onLoadSavedTabs = viewModel::loadSavedTabs,
-                onPersistTabs = viewModel::persistTabs,
-                onRecordHistory = viewModel::recordHistory,
-                onClearHistory = viewModel::clearHistory,
-                onDownloadCaptured = viewModel::onDownloadCaptured,
-                onOpenAddUrl = viewModel::openAddUrlDialog,
-                onOpenNowTab = { viewModel.selectTab(MainViewModel.TAB_NOW) },
-                onAdBlocked = viewModel::incrementBlockedAd,
-                onPopupBlocked = viewModel::incrementBlockedPopup,
-                onExternalAppBlocked = viewModel::incrementBlockedApp,
-                onPopupBlockerChange = viewModel::setPopupBlockerEnabled,
-                onAdBlockerChange = viewModel::setAdBlockerEnabled,
-                onBlockExternalAppsChange = viewModel::setBlockExternalApps,
-                onUpdateAdBlockLists = viewModel::updateAdBlockLists,
-                onHostDesktopModeChange = viewModel::setHostDesktopMode,
-                onClearAllBrowsingData = { viewModel.clearAllBrowsingData(true) },
-                onClearSiteData = viewModel::clearSiteData,
-                onToggleBookmark = viewModel::toggleBookmark,
-                onDeleteBookmark = viewModel::deleteBookmark,
-                onOpenSettings = { viewModel.selectTab(MainViewModel.TAB_YOU) },
-                onShowMessage = viewModel::showMessage,
-                onChromeHiddenChange = { browserChromeHidden = it },
-                isVisible = selectedTab == MainViewModel.TAB_BROWSE
-            )
+        if (selectedTab == MainViewModel.TAB_BROWSE) {
+            if (!showBuiltInSniffer) {
+                Box(modifier = Modifier.fillMaxSize().zIndex(2f)) {
+                    BraveHubScreen(
+                        searchEngine = settings.searchEngine,
+                        history = history,
+                        activeDownload = activeDownload,
+                        isVisible = selectedTab == MainViewModel.TAB_BROWSE && !showBuiltInSniffer,
+                        onRecordHistory = viewModel::recordHistory,
+                        onOpenNowTab = { viewModel.selectTab(MainViewModel.TAB_NOW) },
+                        onGrabUrl = { url -> viewModel.openAddUrlDialog(url) },
+                        onOpenBuiltInSniffer = { showBuiltInSniffer = true },
+                        onShowMessage = viewModel::showMessage
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = if (showPillNav) 76.dp else 0.dp)
+                        .zIndex(2f)
+                ) {
+                    BrowserScreen(
+                        adBlockEngine = viewModel.adBlockEngine,
+                        adBlockStats = adBlockStats,
+                        popupBlockerEnabled = settings.popupBlockerEnabled,
+                        adBlockerEnabled = settings.adBlockerEnabled,
+                        blockExternalApps = settings.blockExternalApps,
+                        searchEngine = settings.searchEngine,
+                        desktopHosts = settings.desktopHosts,
+                        blockedAdsCount = blockedAds,
+                        blockedPopupsCount = blockedPopups,
+                        blockedAppsCount = blockedApps,
+                        bookmarks = bookmarks,
+                        history = history,
+                        activeDownload = activeDownload,
+                        pendingExternalUrl = null,
+                        onConsumePendingExternalUrl = {},
+                        onLoadSavedTabs = viewModel::loadSavedTabs,
+                        onPersistTabs = viewModel::persistTabs,
+                        onRecordHistory = viewModel::recordHistory,
+                        onClearHistory = viewModel::clearHistory,
+                        onDownloadCaptured = viewModel::onDownloadCaptured,
+                        onOpenAddUrl = viewModel::openAddUrlDialog,
+                        onOpenNowTab = { viewModel.selectTab(MainViewModel.TAB_NOW) },
+                        onAdBlocked = viewModel::incrementBlockedAd,
+                        onPopupBlocked = viewModel::incrementBlockedPopup,
+                        onExternalAppBlocked = viewModel::incrementBlockedApp,
+                        onPopupBlockerChange = viewModel::setPopupBlockerEnabled,
+                        onAdBlockerChange = viewModel::setAdBlockerEnabled,
+                        onBlockExternalAppsChange = viewModel::setBlockExternalApps,
+                        onUpdateAdBlockLists = viewModel::updateAdBlockLists,
+                        onHostDesktopModeChange = viewModel::setHostDesktopMode,
+                        onClearAllBrowsingData = { viewModel.clearAllBrowsingData(true) },
+                        onClearSiteData = viewModel::clearSiteData,
+                        onToggleBookmark = viewModel::toggleBookmark,
+                        onDeleteBookmark = viewModel::deleteBookmark,
+                        onOpenSettings = { viewModel.selectTab(MainViewModel.TAB_YOU) },
+                        onShowMessage = viewModel::showMessage,
+                        onChromeHiddenChange = { browserChromeHidden = it },
+                        isVisible = true
+                    )
+
+                    // Quick return chip to Brave Hub
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 50.dp, end = 12.dp)
+                            .clickable {
+                                browserChromeHidden = false
+                                showBuiltInSniffer = false
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back to Brave Hub",
+                                tint = tc.accent,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Brave Hub",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         if (selectedTab == MainViewModel.TAB_NOW) {
