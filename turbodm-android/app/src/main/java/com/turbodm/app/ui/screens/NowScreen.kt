@@ -104,12 +104,16 @@ fun NowScreen(
     val heroItem = activeItems.firstOrNull()
     val hasAnyWork = activeItems.isNotEmpty() || failedItems.isNotEmpty() || pausedItems.isNotEmpty() || queuedItems.isNotEmpty()
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+        modifier = modifier.fillMaxSize()
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+        ) {
         // Minimal header: title + single add button + live strand pill
         Row(
             modifier = Modifier
@@ -442,6 +446,7 @@ fun NowScreen(
                     }
                 }
             }
+        }
         }
     }
 

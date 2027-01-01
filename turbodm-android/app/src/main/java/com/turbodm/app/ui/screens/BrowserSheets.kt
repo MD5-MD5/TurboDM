@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -47,6 +49,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Refresh
@@ -55,8 +58,9 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,11 +68,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,6 +87,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -486,12 +495,15 @@ internal fun BrowserHomeView(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TabsGridOverlay(
     tabs: List<TabSummary>,
     activeTabId: Long,
+    recentlyClosedTitle: String?,
     onSelectTab: (Long) -> Unit,
     onCloseTab: (Long) -> Unit,
+    onUndoCloseTab: () -> Unit,
     onCloseAllInLane: (Boolean) -> Unit,
     onNewTab: (isPrivate: Boolean) -> Unit,
     onDismiss: () -> Unit
@@ -499,6 +511,7 @@ internal fun TabsGridOverlay(
     val tc = LocalTurboColors.current
     val currentIsPrivate = tabs.firstOrNull { it.id == activeTabId }?.isPrivate == true
     var showPrivateLane by remember { mutableStateOf(currentIsPrivate) }
+    var showMenu by remember { mutableStateOf(false) }
 
     val normalCount = tabs.count { !it.isPrivate }
     val privateCount = tabs.count { it.isPrivate }
@@ -511,74 +524,165 @@ internal fun TabsGridOverlay(
     ) {
         Surface(
             color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.fillMaxSize()
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = 44.dp, start = 16.dp, end = 16.dp)
+                        .statusBarsPadding()
                 ) {
-                    // Top lane switcher
+                    // Chrome / Brave style top toolbar: [+]  [Normal N | Private]  [⋮]
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 16.dp),
+                            .height(56.dp)
+                            .padding(horizontal = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        IconButton(
+                            onClick = {
+                                onNewTab(showPrivateLane)
+                                onDismiss()
+                            },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = if (showPrivateLane) "New private tab" else "New tab",
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+
+                        // Segmented tab-count / incognito switcher
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
-                            Row(modifier = Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                LaneChip(
-                                    label = "Normal ($normalCount)",
+                            Row(
+                                modifier = Modifier.padding(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ChromeLaneButton(
                                     selected = !showPrivateLane,
                                     accentColor = tc.accent,
+                                    description = "Normal tabs ($normalCount)",
                                     onClick = { showPrivateLane = false }
-                                )
-                                LaneChip(
-                                    label = "Private ($privateCount)",
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(5.dp),
+                                        border = BorderStroke(
+                                            1.5.dp,
+                                            if (!showPrivateLane) tc.accent else tc.textMuted
+                                        ),
+                                        color = androidx.compose.ui.graphics.Color.Transparent,
+                                        modifier = Modifier.size(20.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = if (normalCount > 99) "99" else normalCount.toString(),
+                                                style = MaterialTheme.typography.labelSmall.merge(TabularStyle).copy(fontWeight = FontWeight.Bold),
+                                                color = if (!showPrivateLane) tc.accent else tc.textMuted
+                                            )
+                                        }
+                                    }
+                                }
+
+                                ChromeLaneButton(
                                     selected = showPrivateLane,
                                     accentColor = tc.privateAccent,
-                                    icon = Icons.Rounded.VisibilityOff,
+                                    description = "Private tabs ($privateCount)",
                                     onClick = { showPrivateLane = true }
-                                )
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.VisibilityOff,
+                                        contentDescription = null,
+                                        tint = if (showPrivateLane) tc.privateAccent else tc.textMuted,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
                             }
                         }
 
-                        if (displayed.isNotEmpty()) {
-                            TextButton(onClick = { onCloseAllInLane(showPrivateLane) }) {
-                                Text("Close all", color = tc.textMuted, style = MaterialTheme.typography.labelMedium)
+                        Box {
+                            IconButton(
+                                onClick = { showMenu = true },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreVert,
+                                    contentDescription = "Tab options",
+                                    tint = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showMenu,
+                                onDismissRequest = { showMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("New tab") },
+                                    leadingIcon = { Icon(Icons.Rounded.Add, null) },
+                                    onClick = {
+                                        showMenu = false
+                                        onNewTab(false)
+                                        onDismiss()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("New private tab") },
+                                    leadingIcon = { Icon(Icons.Rounded.VisibilityOff, null) },
+                                    onClick = {
+                                        showMenu = false
+                                        onNewTab(true)
+                                        onDismiss()
+                                    }
+                                )
+                                if (displayed.isNotEmpty()) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (showPrivateLane) "Close all private tabs" else "Close all tabs") },
+                                        leadingIcon = { Icon(Icons.Rounded.Close, null) },
+                                        onClick = {
+                                            showMenu = false
+                                            onCloseAllInLane(showPrivateLane)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                     if (displayed.isEmpty()) {
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .fillMaxWidth(),
+                                .fillMaxWidth()
+                                .padding(horizontal = 32.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Icon(
                                     imageVector = if (showPrivateLane) Icons.Rounded.VisibilityOff else Icons.Rounded.Language,
                                     contentDescription = null,
                                     tint = tc.textMuted,
-                                    modifier = Modifier.size(32.dp)
+                                    modifier = Modifier.size(36.dp)
                                 )
                                 Text(
                                     text = if (showPrivateLane) "No private tabs" else "No open tabs",
-                                    style = MaterialTheme.typography.titleMedium
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onBackground
                                 )
                                 Text(
-                                    text = if (showPrivateLane) "Tap + to browse without saving history." else "Tap + to start browsing.",
+                                    text = if (showPrivateLane) "Private tabs don't save to history or reopen after closing." else "Tap + to open a new tab.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = tc.textMuted
                                 )
@@ -587,99 +691,120 @@ internal fun TabsGridOverlay(
                     } else {
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(2),
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(bottom = 100.dp)
+                            contentPadding = PaddingValues(top = 14.dp, bottom = 96.dp)
                         ) {
                             items(displayed, key = { it.id }) { tab ->
                                 val isActive = tab.id == activeTabId
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(
-                                        width = if (isActive) 1.5.dp else 1.dp,
-                                        color = if (isActive) accent else MaterialTheme.colorScheme.outlineVariant
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            onSelectTab(tab.id)
-                                            onDismiss()
+                                val dismissState = rememberSwipeToDismissBoxState(
+                                    confirmValueChange = { value ->
+                                        if (value != SwipeToDismissBoxValue.Settled) {
+                                            onCloseTab(tab.id)
+                                            true
+                                        } else {
+                                            false
                                         }
+                                    }
+                                )
+                                SwipeToDismissBox(
+                                    state = dismissState,
+                                    backgroundContent = {},
+                                    enableDismissFromStartToEnd = true,
+                                    enableDismissFromEndToStart = true
                                 ) {
-                                    Column {
-                                        // Header strip
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = if (tab.isPrivate) Icons.Rounded.VisibilityOff else Icons.Rounded.Language,
-                                                contentDescription = null,
-                                                tint = if (isActive) accent else tc.textMuted,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Text(
-                                                text = tab.title.ifBlank { "New Tab" },
-                                                style = MaterialTheme.typography.labelMedium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            IconButton(
-                                                onClick = { onCloseTab(tab.id) },
-                                                modifier = Modifier.size(26.dp)
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(
+                                            width = if (isActive) 2.dp else 1.dp,
+                                            color = if (isActive) accent else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                onSelectTab(tab.id)
+                                                onDismiss()
+                                            }
+                                    ) {
+                                        Column {
+                                            // Chrome-style tab card header with 40dp close target
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(40.dp)
+                                                    .padding(start = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.Close,
-                                                    contentDescription = "Close tab",
-                                                    tint = tc.textMuted,
-                                                    modifier = Modifier.size(15.dp)
+                                                    imageVector = if (tab.isPrivate) Icons.Rounded.VisibilityOff else Icons.Rounded.Language,
+                                                    contentDescription = null,
+                                                    tint = if (isActive) accent else tc.textMuted,
+                                                    modifier = Modifier.size(14.dp)
                                                 )
-                                            }
-                                        }
-
-                                        // Snapshot thumbnail area
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .aspectRatio(0.92f)
-                                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                        ) {
-                                            val bmp = tab.snapshot
-                                            if (bmp != null && !bmp.isRecycled) {
-                                                Image(
-                                                    bitmap = bmp.asImageBitmap(),
-                                                    contentDescription = tab.title,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize()
+                                                Text(
+                                                    text = tab.title.ifBlank { "New Tab" },
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
                                                 )
-                                            } else {
-                                                Column(
-                                                    modifier = Modifier
-                                                        .fillMaxSize()
-                                                        .padding(12.dp),
-                                                    verticalArrangement = Arrangement.Center,
-                                                    horizontalAlignment = Alignment.CenterHorizontally
+                                                IconButton(
+                                                    onClick = { onCloseTab(tab.id) },
+                                                    modifier = Modifier.size(40.dp)
                                                 ) {
                                                     Icon(
-                                                        imageVector = if (tab.url.startsWith("turbodm://")) Icons.Rounded.Bolt else Icons.Rounded.Language,
-                                                        contentDescription = null,
-                                                        tint = if (isActive) accent else tc.textMuted,
-                                                        modifier = Modifier.size(26.dp)
+                                                        imageVector = Icons.Rounded.Close,
+                                                        contentDescription = "Close ${tab.title}",
+                                                        tint = tc.textMuted,
+                                                        modifier = Modifier.size(16.dp)
                                                     )
-                                                    Spacer(modifier = Modifier.height(6.dp))
-                                                    Text(
-                                                        text = if (tab.url.startsWith("turbodm://")) "Start Page" else cleanHost(tab.url),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = tc.textMuted,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
+                                                }
+                                            }
+
+                                            // Snapshot preview body
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .aspectRatio(0.9f)
+                                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                            ) {
+                                                val bmp = tab.snapshot
+                                                if (bmp != null && !bmp.isRecycled) {
+                                                    Image(
+                                                        bitmap = bmp.asImageBitmap(),
+                                                        contentDescription = "${tab.title} preview",
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
                                                     )
+                                                } else {
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .padding(12.dp),
+                                                        verticalArrangement = Arrangement.Center,
+                                                        horizontalAlignment = Alignment.CenterHorizontally
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = if (tab.url.startsWith("turbodm://")) Icons.Rounded.Bolt else Icons.Rounded.Language,
+                                                            contentDescription = null,
+                                                            tint = if (isActive) accent else tc.textMuted,
+                                                            modifier = Modifier.size(28.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.height(6.dp))
+                                                        Text(
+                                                            text = if (tab.url.startsWith("turbodm://")) "Start Page" else cleanHost(tab.url),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = tc.textMuted,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -690,15 +815,47 @@ internal fun TabsGridOverlay(
                     }
                 }
 
-                // Bottom action bar
+                // Bottom Undo toast & subtle Done pill
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 28.dp),
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (!recentlyClosedTitle.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.weight(1f).padding(end = 10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Closed $recentlyClosedTitle",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = onUndoCloseTab) {
+                                    Text("Undo", color = tc.accent, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.width(1.dp))
+                    }
+
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -708,20 +865,9 @@ internal fun TabsGridOverlay(
                         Text(
                             text = "Done",
                             style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
                         )
-                    }
-
-                    FloatingActionButton(
-                        onClick = {
-                            onNewTab(showPrivateLane)
-                            onDismiss()
-                        },
-                        shape = CircleShape,
-                        containerColor = accent,
-                        contentColor = tc.onAccent
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "New tab")
                     }
                 }
             }
@@ -730,37 +876,25 @@ internal fun TabsGridOverlay(
 }
 
 @Composable
-private fun LaneChip(
-    label: String,
+private fun ChromeLaneButton(
     selected: Boolean,
     accentColor: androidx.compose.ui.graphics.Color,
-    icon: ImageVector? = null,
-    onClick: () -> Unit
+    description: String,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
 ) {
-    val tc = LocalTurboColors.current
     Surface(
         shape = RoundedCornerShape(999.dp),
-        color = if (selected) MaterialTheme.colorScheme.surfaceVariant else androidx.compose.ui.graphics.Color.Transparent,
-        modifier = Modifier.clickable { onClick() }
+        color = if (selected) accentColor.copy(alpha = 0.14f) else androidx.compose.ui.graphics.Color.Transparent,
+        modifier = Modifier
+            .semantics { contentDescription = description }
+            .clickable { onClick() }
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        Box(
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
         ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (selected) accentColor else tc.textMuted,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (selected) MaterialTheme.colorScheme.onSurface else tc.textMuted
-            )
+            content()
         }
     }
 }

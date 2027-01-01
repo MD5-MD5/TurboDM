@@ -89,16 +89,20 @@ fun SettingsScreen(
     var showAdvancedStrands by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(top = 14.dp, bottom = 116.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+        modifier = modifier.fillMaxSize()
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(top = 14.dp, bottom = 116.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
         Text(
             text = "You",
             style = MaterialTheme.typography.headlineSmall,
@@ -362,6 +366,7 @@ fun SettingsScreen(
                     .clickable { onOpenReleaseUrl(UpdateChecker.RELEASES_PAGE) }
                     .padding(top = 2.dp)
             )
+        }
         }
     }
 

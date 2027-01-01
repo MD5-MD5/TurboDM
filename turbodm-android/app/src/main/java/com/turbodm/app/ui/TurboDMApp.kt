@@ -111,11 +111,12 @@ fun TurboDMApp(viewModel: MainViewModel) {
 
     val showPillNav = selectedTab != MainViewModel.TAB_BROWSE || !browserChromeHidden
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+        modifier = Modifier.fillMaxSize()
     ) {
+        Box(modifier = Modifier.fillMaxSize()) {
         // Keep BrowserScreen mounted so open WebViews survive tab switching
         Box(
             modifier = Modifier
@@ -301,6 +302,7 @@ fun TurboDMApp(viewModel: MainViewModel) {
                     )
                 }
             }
+        }
         }
     }
 
