@@ -139,6 +139,7 @@ class GeckoTabState(
     var errorUri by mutableStateOf("")
     var snapshot by mutableStateOf<Bitmap?>(null)
     var session: GeckoSession? = null
+    var delegatesAttachedFor: GeckoSession? = null
     var lastRequestedUrl: String = initialUrl
     val sniffedMedia = mutableStateListOf<SniffedResource>()
     var videoButtonDismissedUrl by mutableStateOf<String?>(null)
@@ -176,7 +177,10 @@ class GeckoTabState(
                 isStreamPlaylist = prev.isStreamPlaylist || resource.isStreamPlaylist,
                 isDirectVideo = prev.isDirectVideo || resource.isDirectVideo
             )
-            sniffedMedia[existingIdx] = merged
+            // Skip identical updates so Compose doesn't recompose nonstop while video plays
+            if (merged.copy(detectedAtMs = prev.detectedAtMs) != prev) {
+                sniffedMedia[existingIdx] = merged
+            }
         } else {
             // Keep list bounded and newest high-value entries visible
             if (sniffedMedia.size >= 24) {
@@ -253,6 +257,7 @@ class GeckoTabState(
                 if (s.isOpen) s.close()
             }
         }
+        delegatesAttachedFor = null
         session = null
     }
 }

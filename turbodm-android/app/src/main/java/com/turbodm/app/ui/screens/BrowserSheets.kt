@@ -32,17 +32,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.History
@@ -57,6 +64,9 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -67,6 +77,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
@@ -97,6 +108,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.turbodm.app.browser.AdBlockStats
 import com.turbodm.app.browser.SniffedResource
 import com.turbodm.app.data.db.BookmarkEntity
+import com.turbodm.app.data.db.BookmarkFolderEntity
 import com.turbodm.app.data.db.DownloadWithChunks
 import com.turbodm.app.data.db.HistoryEntity
 import com.turbodm.app.data.model.DownloadCategory
@@ -1130,9 +1142,54 @@ internal fun BookmarksBottomSheet(
     bookmarks: List<BookmarkEntity>,
     onOpenUrl: (String) -> Unit,
     onDeleteBookmark: (Long) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    folders: List<BookmarkFolderEntity> = emptyList(),
+    currentPageTitle: String? = null,
+    currentPageUrl: String? = null,
+    onSaveBookmark: (title: String, url: String, folderId: Long?) -> Unit = { _, _, _ -> },
+    onUpdateBookmark: (id: Long, title: String, folderId: Long?) -> Unit = { _, _, _ -> },
+    onCreateFolder: (name: String, parentFolderId: Long?) -> Unit = { _, _ -> },
+    onRenameFolder: (id: Long, name: String) -> Unit = { _, _ -> },
+    onDeleteFolder: (folderId: Long) -> Unit = {}
 ) {
     val tc = LocalTurboColors.current
+    var currentFolderId by remember { mutableStateOf<Long?>(null) }
+    var showNewFolderDialog by remember { mutableStateOf(false) }
+    var renamingFolder by remember { mutableStateOf<BookmarkFolderEntity?>(null) }
+    var deletingFolder by remember { mutableStateOf<BookmarkFolderEntity?>(null) }
+    var editingBookmark by remember { mutableStateOf<BookmarkEntity?>(null) }
+    var showSaveCurrentDialog by remember { mutableStateOf(false) }
+    var folderNameDraft by remember { mutableStateOf("") }
+
+    // If current folder was deleted externally, walk back up to root safely
+    val folderMap = remember(folders) { folders.associateBy { it.id } }
+    if (currentFolderId != null && folderMap[currentFolderId] == null) {
+        currentFolderId = null
+    }
+
+    val breadcrumbs = remember(currentFolderId, folderMap) {
+        val path = mutableListOf<BookmarkFolderEntity>()
+        var cursor = currentFolderId?.let { folderMap[it] }
+        val seen = mutableSetOf<Long>()
+        while (cursor != null && seen.add(cursor.id)) {
+            path.add(0, cursor)
+            cursor = cursor.parentFolderId?.let { folderMap[it] }
+        }
+        path
+    }
+
+    val childFolders = remember(folders, currentFolderId) {
+        folders
+            .filter { it.parentFolderId == currentFolderId }
+            .sortedBy { it.name.lowercase() }
+    }
+    val childBookmarks = remember(bookmarks, currentFolderId) {
+        bookmarks.filter { it.folderId == currentFolderId }
+    }
+
+    val canBookmarkCurrent = !currentPageUrl.isNullOrBlank() &&
+        currentPageUrl.startsWith("http", ignoreCase = true)
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -1144,19 +1201,218 @@ internal fun BookmarksBottomSheet(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(text = "Bookmarks", style = MaterialTheme.typography.titleMedium)
-            if (bookmarks.isEmpty()) {
+            // Header row: Back + Title + New Folder + Add Current Page
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (currentFolderId != null) {
+                    IconButton(
+                        onClick = { currentFolderId = folderMap[currentFolderId]?.parentFolderId },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Parent folder")
+                    }
+                }
                 Text(
-                    text = "No bookmarks yet.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = tc.textMuted,
-                    modifier = Modifier.padding(vertical = 16.dp)
+                    text = breadcrumbs.lastOrNull()?.name ?: "Bookmarks",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+                IconButton(
+                    onClick = {
+                        folderNameDraft = ""
+                        showNewFolderDialog = true
+                    },
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CreateNewFolder,
+                        contentDescription = "New folder",
+                        tint = tc.accent
+                    )
+                }
+                if (canBookmarkCurrent) {
+                    IconButton(
+                        onClick = { showSaveCurrentDialog = true },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Add current page here",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+
+            // Breadcrumb bar (Bookmarks > Movies > Sci-Fi)
+            if (breadcrumbs.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Bookmarks",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = tc.textMuted,
+                        modifier = Modifier
+                            .clickable { currentFolderId = null }
+                            .padding(vertical = 4.dp, horizontal = 2.dp)
+                    )
+                    breadcrumbs.forEachIndexed { idx, folder ->
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = tc.textMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        val isLast = idx == breadcrumbs.lastIndex
+                        Text(
+                            text = folder.name,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (isLast) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (isLast) tc.accent else tc.textMuted,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clickable(enabled = !isLast) { currentFolderId = folder.id }
+                                .padding(vertical = 4.dp, horizontal = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            if (childFolders.isEmpty() && childBookmarks.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Folder,
+                        contentDescription = null,
+                        tint = tc.textMuted.copy(alpha = 0.55f),
+                        modifier = Modifier.size(36.dp)
+                    )
+                    Text(
+                        text = if (currentFolderId == null) "No bookmarks yet." else "This folder is empty.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = tc.textMuted
+                    )
+                    Text(
+                        text = "Tap the new folder icon above to organize with folders and subfolders.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tc.textMuted.copy(alpha = 0.8f)
+                    )
+                }
             } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(bookmarks, key = { it.id }) { bookmark ->
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    items(childFolders, key = { "folder_${it.id}" }) { folder ->
+                        val subFolderCount = folders.count { it.parentFolderId == folder.id }
+                        val itemCount = bookmarks.count { it.folderId == folder.id }
+                        var menuOpen by remember { mutableStateOf(false) }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { currentFolderId = folder.id }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = tc.accentContainer,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Folder,
+                                        contentDescription = null,
+                                        tint = tc.accent,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = folder.name,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val subtitle = buildList {
+                                    if (subFolderCount > 0) add("$subFolderCount folder${if (subFolderCount == 1) "" else "s"}")
+                                    if (itemCount > 0) add("$itemCount bookmark${if (itemCount == 1) "" else "s"}")
+                                }.joinToString(" · ").ifBlank { "Empty folder" }
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.bodySmall.merge(TabularStyle),
+                                    color = tc.textMuted
+                                )
+                            }
+                            Box {
+                                IconButton(
+                                    onClick = { menuOpen = true },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(Icons.Rounded.MoreVert, contentDescription = "Folder options", tint = tc.textMuted)
+                                }
+                                DropdownMenu(
+                                    expanded = menuOpen,
+                                    onDismissRequest = { menuOpen = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Rename") },
+                                        leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                                        onClick = {
+                                            menuOpen = false
+                                            folderNameDraft = folder.name
+                                            renamingFolder = folder
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("New subfolder") },
+                                        leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, null) },
+                                        onClick = {
+                                            menuOpen = false
+                                            currentFolderId = folder.id
+                                            folderNameDraft = ""
+                                            showNewFolderDialog = true
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Delete folder", color = tc.danger) },
+                                        leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = tc.danger) },
+                                        onClick = {
+                                            menuOpen = false
+                                            deletingFolder = folder
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    items(childBookmarks, key = { "bm_${it.id}" }) { bookmark ->
+                        var menuOpen by remember { mutableStateOf(false) }
+                        val host = cleanHost(bookmark.url)
+
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1168,12 +1424,62 @@ internal fun BookmarksBottomSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(bookmark.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(cleanHost(bookmark.url), style = MaterialTheme.typography.bodySmall, color = tc.textMuted, maxLines = 1)
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = host.firstOrNull()?.uppercase() ?: "B",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
-                            IconButton(onClick = { onDeleteBookmark(bookmark.id) }) {
-                                Icon(Icons.Rounded.Delete, contentDescription = "Remove", tint = tc.textMuted)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = bookmark.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = host,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tc.textMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Box {
+                                IconButton(
+                                    onClick = { menuOpen = true },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(Icons.Rounded.MoreVert, contentDescription = "Bookmark options", tint = tc.textMuted)
+                                }
+                                DropdownMenu(
+                                    expanded = menuOpen,
+                                    onDismissRequest = { menuOpen = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Edit / Move folder") },
+                                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, null) },
+                                        onClick = {
+                                            menuOpen = false
+                                            editingBookmark = bookmark
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Delete", color = tc.danger) },
+                                        leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = tc.danger) },
+                                        onClick = {
+                                            menuOpen = false
+                                            onDeleteBookmark(bookmark.id)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -1181,6 +1487,352 @@ internal fun BookmarksBottomSheet(
             }
         }
     }
+
+    if (showNewFolderDialog) {
+        AlertDialog(
+            onDismissRequest = { showNewFolderDialog = false },
+            title = {
+                Text(if (currentFolderId == null) "New folder" else "New subfolder")
+            },
+            text = {
+                OutlinedTextField(
+                    value = folderNameDraft,
+                    onValueChange = { folderNameDraft = it },
+                    label = { Text("Folder name") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val trimmed = folderNameDraft.trim()
+                        if (trimmed.isNotBlank()) {
+                            onCreateFolder(trimmed, currentFolderId)
+                        }
+                        showNewFolderDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = tc.accent, contentColor = tc.onAccent)
+                ) {
+                    Text("Create", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewFolderDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    renamingFolder?.let { target ->
+        AlertDialog(
+            onDismissRequest = { renamingFolder = null },
+            title = { Text("Rename folder") },
+            text = {
+                OutlinedTextField(
+                    value = folderNameDraft,
+                    onValueChange = { folderNameDraft = it },
+                    label = { Text("Folder name") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val trimmed = folderNameDraft.trim()
+                        if (trimmed.isNotBlank()) {
+                            onRenameFolder(target.id, trimmed)
+                        }
+                        renamingFolder = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = tc.accent, contentColor = tc.onAccent)
+                ) {
+                    Text("Save", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingFolder = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    deletingFolder?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deletingFolder = null },
+            title = { Text("Delete \"${target.name}\"?") },
+            text = { Text("This will delete this folder along with any subfolders and bookmarks inside it.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (currentFolderId == target.id) currentFolderId = target.parentFolderId
+                        onDeleteFolder(target.id)
+                        deletingFolder = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = tc.danger)
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingFolder = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    editingBookmark?.let { target ->
+        BookmarkEditorDialog(
+            dialogTitle = "Edit bookmark",
+            initialTitle = target.title,
+            url = target.url,
+            initialFolderId = target.folderId,
+            folders = folders,
+            onSave = { title, folderId ->
+                onUpdateBookmark(target.id, title, folderId)
+                editingBookmark = null
+            },
+            onCreateFolder = onCreateFolder,
+            onRemove = {
+                onDeleteBookmark(target.id)
+                editingBookmark = null
+            },
+            onDismiss = { editingBookmark = null }
+        )
+    }
+
+    if (showSaveCurrentDialog && canBookmarkCurrent) {
+        val pageUrl = currentPageUrl.orEmpty()
+        val existing = bookmarks.firstOrNull { it.url == pageUrl }
+        BookmarkEditorDialog(
+            dialogTitle = if (existing != null) "Edit bookmark" else "Save bookmark",
+            initialTitle = existing?.title ?: currentPageTitle?.ifBlank { cleanHost(pageUrl) } ?: cleanHost(pageUrl),
+            url = pageUrl,
+            initialFolderId = existing?.folderId ?: currentFolderId,
+            folders = folders,
+            onSave = { title, folderId ->
+                onSaveBookmark(title, pageUrl, folderId)
+                showSaveCurrentDialog = false
+            },
+            onCreateFolder = onCreateFolder,
+            onRemove = existing?.let { bm ->
+                {
+                    onDeleteBookmark(bm.id)
+                    showSaveCurrentDialog = false
+                }
+            },
+            onDismiss = { showSaveCurrentDialog = false }
+        )
+    }
+}
+
+private data class FlattenedBookmarkFolder(
+    val id: Long,
+    val name: String,
+    val depth: Int
+)
+
+private fun flattenBookmarkFolders(
+    folders: List<BookmarkFolderEntity>,
+    parentId: Long? = null,
+    depth: Int = 0,
+    visited: MutableSet<Long> = mutableSetOf()
+): List<FlattenedBookmarkFolder> {
+    val result = mutableListOf<FlattenedBookmarkFolder>()
+    folders
+        .filter { it.parentFolderId == parentId }
+        .sortedBy { it.name.lowercase() }
+        .forEach { folder ->
+            if (visited.add(folder.id)) {
+                result.add(FlattenedBookmarkFolder(folder.id, folder.name, depth))
+                result.addAll(flattenBookmarkFolders(folders, folder.id, depth + 1, visited))
+            }
+        }
+    return result
+}
+
+@Composable
+internal fun BookmarkEditorDialog(
+    dialogTitle: String,
+    initialTitle: String,
+    url: String,
+    initialFolderId: Long?,
+    folders: List<BookmarkFolderEntity>,
+    onSave: (title: String, folderId: Long?) -> Unit,
+    onCreateFolder: (name: String, parentFolderId: Long?) -> Unit,
+    onRemove: (() -> Unit)? = null,
+    onDismiss: () -> Unit
+) {
+    val tc = LocalTurboColors.current
+    var title by remember(url, initialTitle) { mutableStateOf(initialTitle) }
+    var selectedFolderId by remember(url, initialFolderId) { mutableStateOf(initialFolderId) }
+    var creatingFolder by remember { mutableStateOf(false) }
+    var newFolderName by remember { mutableStateOf("") }
+
+    val flatFolders = remember(folders) { flattenBookmarkFolders(folders) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(dialogTitle) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Title") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = cleanHost(url),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tc.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "FOLDER",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = tc.textMuted
+                    )
+                    Text(
+                        text = if (creatingFolder) "Cancel" else "+ New folder",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = tc.accent,
+                        modifier = Modifier.clickable { creatingFolder = !creatingFolder }
+                    )
+                }
+
+                if (creatingFolder) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = newFolderName,
+                            onValueChange = { newFolderName = it },
+                            placeholder = { Text("Folder name") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                val trimmed = newFolderName.trim()
+                                if (trimmed.isNotBlank()) {
+                                    onCreateFolder(trimmed, selectedFolderId)
+                                    newFolderName = ""
+                                    creatingFolder = false
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = tc.accent, contentColor = tc.onAccent)
+                        ) {
+                            Text("Add")
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(170.dp)
+                ) {
+                    LazyColumn(contentPadding = PaddingValues(vertical = 4.dp)) {
+                        item(key = "root") {
+                            val selected = selectedFolderId == null
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { selectedFolderId = null }
+                                    .background(if (selected) tc.accentContainer else androidx.compose.ui.graphics.Color.Transparent)
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Bookmark,
+                                    contentDescription = null,
+                                    tint = if (selected) tc.accent else tc.textMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Bookmarks (Root)",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                    ),
+                                    color = if (selected) tc.accent else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                        items(flatFolders, key = { it.id }) { folder ->
+                            val selected = selectedFolderId == folder.id
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { selectedFolderId = folder.id }
+                                    .background(if (selected) tc.accentContainer else androidx.compose.ui.graphics.Color.Transparent)
+                                    .padding(
+                                        start = (12 + (folder.depth.coerceAtMost(5) * 16)).dp,
+                                        end = 12.dp,
+                                        top = 9.dp,
+                                        bottom = 9.dp
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Folder,
+                                    contentDescription = null,
+                                    tint = if (selected) tc.accent else tc.textMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = folder.name,
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                    ),
+                                    color = if (selected) tc.accent else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(title.trim().ifBlank { cleanHost(url) }, selectedFolderId) },
+                colors = ButtonDefaults.buttonColors(containerColor = tc.accent, contentColor = tc.onAccent)
+            ) {
+                Text("Save", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            Row {
+                if (onRemove != null) {
+                    TextButton(onClick = onRemove) {
+                        Text("Remove", color = tc.danger)
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
+            }
+        }
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

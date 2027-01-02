@@ -110,13 +110,26 @@ data class DownloadWithChunks(
     val chunks: List<ChunkEntity>
 )
 
+@Entity(
+    tableName = "bookmark_folders",
+    indices = [Index(value = ["parentFolderId"])]
+)
+data class BookmarkFolderEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    val name: String,
+    val parentFolderId: Long? = null,
+    val createdAt: Long
+)
+
 @Entity(tableName = "bookmarks")
 data class BookmarkEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
     val title: String,
     val url: String,
-    val createdAt: Long
+    val createdAt: Long,
+    val folderId: Long? = null
 )
 
 @Entity(

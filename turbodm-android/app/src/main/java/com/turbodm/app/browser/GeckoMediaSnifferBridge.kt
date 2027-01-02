@@ -23,6 +23,7 @@ object GeckoMediaSnifferBridge {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pendingSessions = WeakHashMap<GeckoSession, Boolean>()
+    private val attachedSessions = WeakHashMap<GeckoSession, WebExtension>()
 
     @Volatile
     private var installedExtension: WebExtension? = null
@@ -36,72 +37,78 @@ object GeckoMediaSnifferBridge {
             message: Any,
             sender: WebExtension.MessageSender
         ): GeckoResult<Any>? {
-            if (nativeApp != NATIVE_APP) return null
-            val json = message as? JSONObject ?: return null
-            if (json.optString("type") != "media") return null
+            try {
+                if (nativeApp != NATIVE_APP) return null
+                val json = message as? JSONObject ?: return null
+                if (json.optString("type") != "media") return null
 
-            val url = json.optString("url").trim()
-            if (!DownloadInterceptor.isHttpUrl(url)) return null
-            if (PopupBlocker.isAdOrTrackerUrl(url, isMainFrame = false)) return null
+                val url = json.optString("url").trim()
+                if (!DownloadInterceptor.isHttpUrl(url)) return null
+                if (PopupBlocker.isAdOrTrackerUrl(url, isMainFrame = false)) return null
 
-            val mimeType = json.optString("mimeType").trim().takeIf { it.isNotBlank() }
-            val sizeBytes = json.optLong("sizeBytes", -1L).takeIf { it > 0L } ?: -1L
-            val width = json.optInt("width", 0).coerceAtLeast(0)
-            val height = json.optInt("height", 0).coerceAtLeast(0)
-            val durationSec = json.optInt("durationSec", 0).coerceAtLeast(0)
-            val referer = json.optString("referer").trim().takeIf { it.isNotBlank() }
-            val userAgent = json.optString("userAgent").trim().takeIf { it.isNotBlank() }
-            val cookies = json.optString("cookies").trim().takeIf { it.isNotBlank() }
-            val pageUrl = json.optString("pageUrl").trim().takeIf { it.isNotBlank() }
-            val rawTitle = json.optString("title").trim().takeIf { it.isNotBlank() }
-            val fileNameHint = json.optString("fileName").trim().takeIf { it.isNotBlank() }
-            val isStreamPlaylist = json.optBoolean("isStreamPlaylist", false) ||
-                isPlaylistCandidate(url, mimeType)
+                val mimeType = json.optString("mimeType").trim().takeIf { it.isNotBlank() }
+                val sizeBytes = json.optLong("sizeBytes", -1L).takeIf { it > 0L } ?: -1L
+                val width = json.optInt("width", 0).coerceAtLeast(0)
+                val height = json.optInt("height", 0).coerceAtLeast(0)
+                val durationSec = json.optInt("durationSec", 0).coerceAtLeast(0)
+                val referer = json.optString("referer").trim().takeIf { it.isNotBlank() }
+                val userAgent = json.optString("userAgent").trim().takeIf { it.isNotBlank() }
+                val cookies = json.optString("cookies").trim().takeIf { it.isNotBlank() }
+                val pageUrl = json.optString("pageUrl").trim().takeIf { it.isNotBlank() }
+                val rawTitle = json.optString("title").trim().takeIf { it.isNotBlank() }
+                val fileNameHint = json.optString("fileName").trim().takeIf { it.isNotBlank() }
+                val isStreamPlaylist = json.optBoolean("isStreamPlaylist", false) ||
+                    isPlaylistCandidate(url, mimeType)
 
-            val format = MediaSniffer.detectFormatLabel(
-                url = url,
-                fileName = fileNameHint.orEmpty(),
-                mimeType = mimeType
-            )
-            val defaultExt = format.lowercase().takeIf { it != "video" } ?: "mp4"
-            val derivedFromUrl = FilenameUtils.deriveFileName(
-                url = url,
-                contentDisposition = fileNameHint?.let { "attachment; filename=\"$it\"" },
-                mimeType = mimeType
-            )
-            val finalFileName = buildCleanFileName(
-                derived = derivedFromUrl,
-                title = rawTitle,
-                defaultExt = defaultExt,
-                isStreamPlaylist = isStreamPlaylist
-            )
+                val format = MediaSniffer.detectFormatLabel(
+                    url = url,
+                    fileName = fileNameHint.orEmpty(),
+                    mimeType = mimeType
+                )
+                val defaultExt = format.lowercase().takeIf { it != "video" } ?: "mp4"
+                val derivedFromUrl = FilenameUtils.deriveFileName(
+                    url = url,
+                    contentDisposition = fileNameHint?.let { "attachment; filename=\"$it\"" },
+                    mimeType = mimeType
+                )
+                val finalFileName = buildCleanFileName(
+                    derived = derivedFromUrl,
+                    title = rawTitle,
+                    defaultExt = defaultExt,
+                    isStreamPlaylist = isStreamPlaylist
+                )
 
-            val resource = SniffedResource(
-                url = url,
-                fileName = finalFileName,
-                category = DownloadCategory.VIDEOS,
-                referer = referer ?: pageUrl,
-                isStreamPlaylist = isStreamPlaylist,
-                sizeBytes = sizeBytes,
-                width = width,
-                height = height,
-                durationSec = durationSec,
-                mimeType = mimeType,
-                cookies = cookies,
-                userAgent = userAgent,
-                title = rawTitle,
-                isDirectVideo = !isStreamPlaylist
-            )
+                val resource = SniffedResource(
+                    url = url,
+                    fileName = finalFileName,
+                    category = DownloadCategory.VIDEOS,
+                    referer = referer ?: pageUrl,
+                    isStreamPlaylist = isStreamPlaylist,
+                    sizeBytes = sizeBytes,
+                    width = width,
+                    height = height,
+                    durationSec = durationSec,
+                    mimeType = mimeType,
+                    cookies = cookies,
+                    userAgent = userAgent,
+                    title = rawTitle,
+                    isDirectVideo = !isStreamPlaylist
+                )
 
-            mainHandler.post {
-                val targetTab = resolveTargetTab(
-                    senderSession = sender.session,
-                    pageUrl = pageUrl,
-                    referer = referer
-                ) ?: return@post
-                if (!targetTab.isStartPage) {
-                    targetTab.recordSniffedMedia(resource)
+                mainHandler.post {
+                    runCatching {
+                        val targetTab = resolveTargetTab(
+                            senderSession = sender.session,
+                            pageUrl = pageUrl,
+                            referer = referer
+                        ) ?: return@runCatching
+                        if (!targetTab.isStartPage) {
+                            targetTab.recordSniffedMedia(resource)
+                        }
+                    }
                 }
+            } catch (_: Throwable) {
+                // Never let a malformed WebExtension payload crash the app
             }
             return null
         }
@@ -119,7 +126,9 @@ object GeckoMediaSnifferBridge {
                         if (ext == null) return@accept
                         installedExtension = ext
                         runCatching {
-                            runtime.webExtensionController.setAllowedInPrivateBrowsing(ext, true)
+                            runtime.webExtensionController
+                                .setAllowedInPrivateBrowsing(ext, true)
+                                .accept({ }, { })
                         }
                         runCatching {
                             ext.setMessageDelegate(messageDelegate, NATIVE_APP)
@@ -129,9 +138,7 @@ object GeckoMediaSnifferBridge {
                                 pendingSessions.keys.toList().also { pendingSessions.clear() }
                             }
                             sessions.forEach { s ->
-                                runCatching {
-                                    s.webExtensionController.setMessageDelegate(ext, messageDelegate, NATIVE_APP)
-                                }
+                                attachDelegateOnce(s, ext)
                             }
                         }
                     },
@@ -148,12 +155,24 @@ object GeckoMediaSnifferBridge {
         ensureInstalled(runtime)
         val ext = installedExtension
         if (ext != null) {
-            runCatching {
-                session.webExtensionController.setMessageDelegate(ext, messageDelegate, NATIVE_APP)
-            }
+            attachDelegateOnce(session, ext)
         } else {
             synchronized(pendingSessions) {
                 pendingSessions[session] = true
+            }
+        }
+    }
+
+    private fun attachDelegateOnce(session: GeckoSession, ext: WebExtension) {
+        synchronized(attachedSessions) {
+            if (attachedSessions[session] === ext) return
+            attachedSessions[session] = ext
+        }
+        runCatching {
+            session.webExtensionController.setMessageDelegate(ext, messageDelegate, NATIVE_APP)
+        }.onFailure {
+            synchronized(attachedSessions) {
+                attachedSessions.remove(session)
             }
         }
     }

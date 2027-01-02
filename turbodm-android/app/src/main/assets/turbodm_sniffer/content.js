@@ -133,6 +133,17 @@
       });
   }
 
+  function pruneMap(map, maxSize) {
+    if (map.size <= maxSize) return;
+    const drop = map.size - Math.floor(maxSize * 0.75);
+    let count = 0;
+    for (const key of map.keys()) {
+      map.delete(key);
+      count += 1;
+      if (count >= drop) break;
+    }
+  }
+
   function scanVideos() {
     const videos = document.querySelectorAll("video");
     for (let i = 0; i < videos.length; i += 1) {
@@ -143,9 +154,11 @@
       for (let j = 0; j < urls.length; j += 1) {
         const item = urls[j];
         domMetaByUrl.set(item.url.split("#")[0], meta);
+        pruneMap(domMetaByUrl, 120);
         reportDomCandidate(item.url, item.mime, meta);
       }
     }
+    pruneMap(lastSentByUrl, 120);
   }
 
   function scheduleScan() {
@@ -153,7 +166,7 @@
     scanTimer = setTimeout(() => {
       scanTimer = null;
       scanVideos();
-    }, 350);
+    }, 600);
   }
 
   // Forward network-captured media from background.js through content.js so GeckoView

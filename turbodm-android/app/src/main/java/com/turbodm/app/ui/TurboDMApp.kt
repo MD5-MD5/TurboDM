@@ -54,7 +54,6 @@ import com.turbodm.app.ui.components.AddUrlDialog
 import com.turbodm.app.ui.components.DownloadCaptureSheet
 import com.turbodm.app.ui.components.MediaPlayerDialog
 import com.turbodm.app.ui.screens.GeckoBrowserScreen
-import com.turbodm.app.ui.screens.LibraryScreen
 import com.turbodm.app.ui.screens.NowScreen
 import com.turbodm.app.ui.screens.SettingsScreen
 import com.turbodm.app.ui.state.MainViewModel
@@ -71,6 +70,7 @@ fun TurboDMApp(viewModel: MainViewModel) {
     val adBlockStats by viewModel.adBlockStats.collectAsState()
     val downloads by viewModel.downloads.collectAsState()
     val bookmarks by viewModel.bookmarks.collectAsState()
+    val bookmarkFolders by viewModel.bookmarkFolders.collectAsState()
     val history by viewModel.history.collectAsState()
     val capturedDownload by viewModel.capturedDownload.collectAsState()
     val blockedAds by viewModel.blockedAdsCount.collectAsState()
@@ -80,6 +80,7 @@ fun TurboDMApp(viewModel: MainViewModel) {
     val aggregateSpeedHistory by viewModel.aggregateSpeedHistory.collectAsState()
     val mediaPlayerTask by viewModel.mediaPlayerTask.collectAsState()
     val updateState by viewModel.updateState.collectAsState()
+    val lastCrashLog by viewModel.lastCrashLog.collectAsState()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var browserChromeHidden by remember { mutableStateOf(false) }
@@ -143,6 +144,7 @@ fun TurboDMApp(viewModel: MainViewModel) {
                     blockedPopupsCount = blockedPopups,
                     blockedAppsCount = blockedApps,
                     bookmarks = bookmarks,
+                    bookmarkFolders = bookmarkFolders,
                     history = history,
                     activeDownload = activeDownload,
                     pendingExternalUrl = pendingBrowserUrl,
@@ -164,7 +166,13 @@ fun TurboDMApp(viewModel: MainViewModel) {
                     onClearAllBrowsingData = { viewModel.clearAllBrowsingData(true) },
                     onClearSiteData = viewModel::clearSiteData,
                     onToggleBookmark = viewModel::toggleBookmark,
+                    onSaveBookmark = viewModel::saveBookmark,
+                    onUpdateBookmark = viewModel::updateBookmark,
+                    onMoveBookmarkToFolder = viewModel::moveBookmarkToFolder,
                     onDeleteBookmark = viewModel::deleteBookmark,
+                    onCreateBookmarkFolder = viewModel::createBookmarkFolder,
+                    onRenameBookmarkFolder = viewModel::renameBookmarkFolder,
+                    onDeleteBookmarkFolder = viewModel::deleteBookmarkFolder,
                     onOpenSettings = { viewModel.selectTab(MainViewModel.TAB_YOU) },
                     onShowMessage = viewModel::showMessage,
                     onChromeHiddenChange = { browserChromeHidden = it }
@@ -185,21 +193,8 @@ fun TurboDMApp(viewModel: MainViewModel) {
                     onCancel = viewModel::cancelDownload,
                     onPauseAll = viewModel::pauseAll,
                     onDelete = viewModel::deleteDownload,
-                    onOpen = viewModel::openCompletedFile,
+                    onOpen = viewModel::openOrPlayCompletedFile,
                     onShare = viewModel::shareCompletedFile,
-                    onCopied = { viewModel.showMessage("Link copied") }
-                )
-            }
-        }
-
-        if (selectedTab == MainViewModel.TAB_LIBRARY) {
-            Box(modifier = Modifier.fillMaxSize().zIndex(3f)) {
-                LibraryScreen(
-                    downloads = downloads,
-                    onPlayMedia = viewModel::openMediaPlayer,
-                    onOpenExternal = viewModel::openCompletedFile,
-                    onShare = viewModel::shareCompletedFile,
-                    onDelete = viewModel::deleteDownload,
                     onCopied = { viewModel.showMessage("Link copied") }
                 )
             }
@@ -226,7 +221,12 @@ fun TurboDMApp(viewModel: MainViewModel) {
                     onClearDesktopHosts = viewModel::clearDesktopHosts,
                     onClearAllBrowsingData = { viewModel.clearAllBrowsingData(true) },
                     onCheckForUpdates = viewModel::checkForAppUpdates,
-                    onOpenReleaseUrl = viewModel::openReleaseUrl
+                    onDownloadAndInstallUpdate = viewModel::downloadAndInstallUpdate,
+                    onInstallDownloadedUpdate = viewModel::installDownloadedUpdate,
+                    onOpenReleaseUrl = viewModel::openReleaseUrl,
+                    lastCrashLog = lastCrashLog,
+                    onCopyCrashLog = { viewModel.showMessage("Crash log copied") },
+                    onClearCrashLog = viewModel::clearCrashLog
                 )
             }
         }
@@ -250,7 +250,7 @@ fun TurboDMApp(viewModel: MainViewModel) {
             )
         }
 
-        // Floating Translucent 4-Tab Pill Navigation
+        // Floating Translucent 3-Tab Pill Navigation (Now · Browse · You)
         AnimatedVisibility(
             visible = showPillNav,
             enter = slideInVertically { it } + fadeIn(),
@@ -258,7 +258,7 @@ fun TurboDMApp(viewModel: MainViewModel) {
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 12.dp)
+                .padding(horizontal = 36.dp, vertical = 12.dp)
                 .zIndex(5f)
         ) {
             Surface(
@@ -267,7 +267,7 @@ fun TurboDMApp(viewModel: MainViewModel) {
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 shadowElevation = 10.dp,
                 modifier = Modifier
-                    .widthIn(max = 360.dp)
+                    .widthIn(max = 300.dp)
                     .fillMaxWidth()
                     .height(60.dp)
             ) {
@@ -291,13 +291,6 @@ fun TurboDMApp(viewModel: MainViewModel) {
                         selected = selectedTab == MainViewModel.TAB_BROWSE,
                         showDot = false,
                         onClick = { viewModel.selectTab(MainViewModel.TAB_BROWSE) }
-                    )
-                    PillNavItem(
-                        icon = Icons.Rounded.Folder,
-                        label = "Library",
-                        selected = selectedTab == MainViewModel.TAB_LIBRARY,
-                        showDot = false,
-                        onClick = { viewModel.selectTab(MainViewModel.TAB_LIBRARY) }
                     )
                     PillNavItem(
                         icon = Icons.Rounded.Person,

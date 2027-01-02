@@ -11,6 +11,7 @@ import com.turbodm.app.TurboDMApplication
 import com.turbodm.app.browser.AdBlockStats
 import com.turbodm.app.browser.DownloadInterceptor
 import com.turbodm.app.data.db.BookmarkEntity
+import com.turbodm.app.data.db.BookmarkFolderEntity
 import com.turbodm.app.data.db.DownloadEntity
 import com.turbodm.app.data.db.DownloadWithChunks
 import com.turbodm.app.data.db.HistoryEntity
@@ -18,13 +19,17 @@ import com.turbodm.app.data.db.SavedTabEntity
 import com.turbodm.app.data.model.AppSettings
 import com.turbodm.app.data.model.CapturedDownload
 import com.turbodm.app.data.model.DefaultLaunchTab
+import com.turbodm.app.data.model.DownloadCategory
 import com.turbodm.app.data.model.DownloadStatus
 import com.turbodm.app.data.model.SearchEngine
 import com.turbodm.app.data.model.ThemeMode
 import com.turbodm.app.data.model.UpdateInfo
 import com.turbodm.app.data.model.VideoVariantOption
 import com.turbodm.app.engine.FilenameUtils
+import com.turbodm.app.engine.InstallUpdateOutcome
 import com.turbodm.app.engine.UpdateChecker
+import com.turbodm.app.util.CrashReporter
+import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +51,9 @@ data class UiSnackbarEvent(
 
 data class UpdateCheckState(
     val isChecking: Boolean = false,
+    val isDownloading: Boolean = false,
+    val downloadProgress: Int = 0,
+    val downloadedApkPath: String? = null,
     val info: UpdateInfo? = null,
     val error: String? = null
 )
@@ -78,11 +86,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = emptyList()
     )
 
+    val bookmarkFolders: StateFlow<List<BookmarkFolderEntity>> = dao.observeBookmarkFolders().stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyList()
+    )
+
     val history: StateFlow<List<HistoryEntity>> = dao.observeHistory().stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = emptyList()
     )
+
+    private val _lastCrashLog = MutableStateFlow(CrashReporter.readLastCrash(application))
+    val lastCrashLog: StateFlow<String?> = _lastCrashLog.asStateFlow()
 
     private val _selectedTab = MutableStateFlow(TAB_BROWSE)
     val selectedTab: StateFlow<Int> = _selectedTab.asStateFlow()
@@ -245,7 +262,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun checkForAppUpdates() {
-        if (_updateState.value.isChecking) return
+        if (_updateState.value.isChecking || _updateState.value.isDownloading) return
         _updateState.value = UpdateCheckState(isChecking = true)
         viewModelScope.launch {
             val result = UpdateChecker.checkLatestRelease()
@@ -264,6 +281,83 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val current = _updateState.value
+        val info = current.info ?: return
+        if (current.isDownloading) return
+        val apkUrl = info.apkUrl
+        if (apkUrl.isNullOrBlank()) {
+            openReleaseUrl(info.releaseUrl)
+            return
+        }
+        _updateState.value = current.copy(isDownloading = true, downloadProgress = 0, error = null)
+        viewModelScope.launch {
+            val result = UpdateChecker.downloadUpdateApk(
+                context = app,
+                apkUrl = apkUrl,
+                tag = info.latestTag,
+                onProgress = { pct ->
+                    _updateState.update { it.copy(downloadProgress = pct) }
+                }
+            )
+            result.onSuccess { file ->
+                _updateState.update {
+                    it.copy(
+                        isDownloading = false,
+                        downloadProgress = 100,
+                        downloadedApkPath = file.absolutePath,
+                        error = null
+                    )
+                }
+                launchInstallerForFile(file)
+            }.onFailure { err ->
+                _updateState.update {
+                    it.copy(
+                        isDownloading = false,
+                        error = err.message ?: "Failed to download update"
+                    )
+                }
+                _snackbarEvents.tryEmit(UiSnackbarEvent("Update download failed: ${err.message ?: "error"}"))
+            }
+        }
+    }
+
+    fun installDownloadedUpdate() {
+        val path = _updateState.value.downloadedApkPath ?: run {
+            downloadAndInstallUpdate()
+            return
+        }
+        val file = File(path)
+        if (!file.exists()) {
+            _updateState.update { it.copy(downloadedApkPath = null) }
+            downloadAndInstallUpdate()
+            return
+        }
+        launchInstallerForFile(file)
+    }
+
+    private fun launchInstallerForFile(file: File) {
+        UpdateChecker.launchApkInstaller(app, file)
+            .onSuccess { outcome ->
+                if (outcome == InstallUpdateOutcome.PermissionRequired) {
+                    _snackbarEvents.tryEmit(
+                        UiSnackbarEvent("Allow TurboDM to install unknown apps, then tap Install update")
+                    )
+                }
+            }
+            .onFailure { err ->
+                _snackbarEvents.tryEmit(
+                    UiSnackbarEvent("Could not launch installer: ${err.message ?: "error"}")
+                )
+            }
+    }
+
+    fun clearCrashLog() {
+        CrashReporter.clearLastCrash(app)
+        _lastCrashLog.value = null
+        _snackbarEvents.tryEmit(UiSnackbarEvent("Crash log cleared"))
     }
 
     fun openReleaseUrl(url: String) {
@@ -477,6 +571,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _mediaPlayerTask.value = null
     }
 
+    fun openOrPlayCompletedFile(task: DownloadEntity) {
+        if (task.category == DownloadCategory.VIDEOS || task.category == DownloadCategory.MUSIC) {
+            openMediaPlayer(task)
+        } else {
+            openCompletedFile(task)
+        }
+    }
+
     fun openCompletedFile(task: DownloadEntity) {
         val uriString = task.savedUri
         if (uriString.isNullOrBlank()) {
@@ -527,7 +629,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     BookmarkEntity(
                         title = title.ifBlank { url },
                         url = url,
-                        createdAt = System.currentTimeMillis()
+                        createdAt = System.currentTimeMillis(),
+                        folderId = null
                     )
                 )
                 _snackbarEvents.tryEmit(UiSnackbarEvent("Saved to bookmarks"))
@@ -535,8 +638,85 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun saveBookmark(title: String, url: String, folderId: Long?) {
+        if (url.isBlank() || url == "about:blank" || url.startsWith("turbodm://")) return
+        viewModelScope.launch {
+            val existing = dao.getAllBookmarks().firstOrNull { it.url == url }
+            if (existing != null) {
+                dao.updateBookmark(existing.id, title.ifBlank { existing.title }, folderId)
+                _snackbarEvents.tryEmit(UiSnackbarEvent("Bookmark updated"))
+            } else {
+                dao.insertBookmark(
+                    BookmarkEntity(
+                        title = title.ifBlank { url },
+                        url = url,
+                        createdAt = System.currentTimeMillis(),
+                        folderId = folderId
+                    )
+                )
+                _snackbarEvents.tryEmit(UiSnackbarEvent("Saved to bookmarks"))
+            }
+        }
+    }
+
+    fun updateBookmark(id: Long, title: String, folderId: Long?) {
+        viewModelScope.launch {
+            dao.updateBookmark(id, title.trim().ifBlank { "Bookmark" }, folderId)
+        }
+    }
+
+    fun moveBookmarkToFolder(id: Long, folderId: Long?) {
+        viewModelScope.launch {
+            dao.moveBookmarkToFolder(id, folderId)
+            _snackbarEvents.tryEmit(UiSnackbarEvent("Bookmark moved"))
+        }
+    }
+
     fun deleteBookmark(id: Long) {
         viewModelScope.launch { dao.deleteBookmark(id) }
+    }
+
+    fun createBookmarkFolder(name: String, parentFolderId: Long?) {
+        val clean = name.trim()
+        if (clean.isBlank()) return
+        viewModelScope.launch {
+            dao.insertBookmarkFolder(
+                BookmarkFolderEntity(
+                    name = clean,
+                    parentFolderId = parentFolderId,
+                    createdAt = System.currentTimeMillis()
+                )
+            )
+            _snackbarEvents.tryEmit(UiSnackbarEvent("Folder created"))
+        }
+    }
+
+    fun renameBookmarkFolder(id: Long, name: String) {
+        val clean = name.trim()
+        if (clean.isBlank()) return
+        viewModelScope.launch { dao.renameBookmarkFolder(id, clean) }
+    }
+
+    fun deleteBookmarkFolder(folderId: Long) {
+        viewModelScope.launch {
+            val allFolders = dao.getAllBookmarkFolders()
+            val toDelete = mutableSetOf(folderId)
+            var added = true
+            while (added) {
+                added = false
+                allFolders.forEach { folder ->
+                    if (folder.parentFolderId in toDelete && folder.id !in toDelete) {
+                        toDelete.add(folder.id)
+                        added = true
+                    }
+                }
+            }
+            toDelete.forEach { id ->
+                dao.deleteBookmarksInFolder(id)
+                dao.deleteBookmarkFolderById(id)
+            }
+            _snackbarEvents.tryEmit(UiSnackbarEvent("Folder deleted"))
+        }
     }
 
     fun setDefaultConnections(count: Int) {
@@ -597,7 +777,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         const val TAB_NOW = 0
         const val TAB_BROWSE = 1
-        const val TAB_LIBRARY = 2
-        const val TAB_YOU = 3
+        const val TAB_YOU = 2
     }
 }

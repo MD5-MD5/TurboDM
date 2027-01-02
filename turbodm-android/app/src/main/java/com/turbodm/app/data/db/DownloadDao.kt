@@ -142,8 +142,17 @@ interface DownloadDao {
     @Query("SELECT * FROM bookmarks ORDER BY createdAt DESC")
     fun observeBookmarks(): Flow<List<BookmarkEntity>>
 
+    @Query("SELECT * FROM bookmarks")
+    suspend fun getAllBookmarks(): List<BookmarkEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBookmark(bookmark: BookmarkEntity): Long
+
+    @Query("UPDATE bookmarks SET title = :title, folderId = :folderId WHERE id = :id")
+    suspend fun updateBookmark(id: Long, title: String, folderId: Long?)
+
+    @Query("UPDATE bookmarks SET folderId = :folderId WHERE id = :id")
+    suspend fun moveBookmarkToFolder(id: Long, folderId: Long?)
 
     @Query("DELETE FROM bookmarks WHERE id = :id")
     suspend fun deleteBookmark(id: Long)
@@ -151,8 +160,26 @@ interface DownloadDao {
     @Query("DELETE FROM bookmarks WHERE url = :url")
     suspend fun deleteBookmarkByUrl(url: String)
 
+    @Query("DELETE FROM bookmarks WHERE folderId = :folderId")
+    suspend fun deleteBookmarksInFolder(folderId: Long)
+
     @Query("SELECT COUNT(*) FROM bookmarks WHERE url = :url")
     suspend fun countBookmarkByUrl(url: String): Int
+
+    @Query("SELECT * FROM bookmark_folders ORDER BY name COLLATE NOCASE ASC")
+    fun observeBookmarkFolders(): Flow<List<BookmarkFolderEntity>>
+
+    @Query("SELECT * FROM bookmark_folders")
+    suspend fun getAllBookmarkFolders(): List<BookmarkFolderEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBookmarkFolder(folder: BookmarkFolderEntity): Long
+
+    @Query("UPDATE bookmark_folders SET name = :name WHERE id = :id")
+    suspend fun renameBookmarkFolder(id: Long, name: String)
+
+    @Query("DELETE FROM bookmark_folders WHERE id = :id")
+    suspend fun deleteBookmarkFolderById(id: Long)
 
     @Query("SELECT * FROM browsing_history ORDER BY visitedAt DESC LIMIT 120")
     fun observeHistory(): Flow<List<HistoryEntity>>

@@ -125,6 +125,7 @@ import com.turbodm.app.browser.GeckoTabStore
 import com.turbodm.app.browser.MediaSniffer
 import com.turbodm.app.browser.SniffedResource
 import com.turbodm.app.data.db.BookmarkEntity
+import com.turbodm.app.data.db.BookmarkFolderEntity
 import com.turbodm.app.data.db.DownloadWithChunks
 import com.turbodm.app.data.db.HistoryEntity
 import com.turbodm.app.data.db.SavedTabEntity
@@ -203,6 +204,7 @@ fun GeckoBrowserScreen(
     blockedPopupsCount: Int,
     blockedAppsCount: Int,
     bookmarks: List<BookmarkEntity>,
+    bookmarkFolders: List<BookmarkFolderEntity> = emptyList(),
     history: List<HistoryEntity>,
     activeDownload: DownloadWithChunks?,
     pendingExternalUrl: String?,
@@ -224,7 +226,13 @@ fun GeckoBrowserScreen(
     onClearAllBrowsingData: () -> Unit,
     onClearSiteData: (String) -> Unit,
     onToggleBookmark: (title: String, url: String) -> Unit,
+    onSaveBookmark: (title: String, url: String, folderId: Long?) -> Unit = { _, _, _ -> },
+    onUpdateBookmark: (id: Long, title: String, folderId: Long?) -> Unit = { _, _, _ -> },
+    onMoveBookmarkToFolder: (id: Long, folderId: Long?) -> Unit = { _, _ -> },
     onDeleteBookmark: (id: Long) -> Unit,
+    onCreateBookmarkFolder: (name: String, parentFolderId: Long?) -> Unit = { _, _ -> },
+    onRenameBookmarkFolder: (id: Long, name: String) -> Unit = { _, _ -> },
+    onDeleteBookmarkFolder: (folderId: Long) -> Unit = {},
     onOpenSettings: () -> Unit,
     onShowMessage: (String) -> Unit,
     onChromeHiddenChange: (Boolean) -> Unit,
@@ -260,6 +268,7 @@ fun GeckoBrowserScreen(
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showShieldSheet by remember { mutableStateOf(false) }
     var showBookmarksSheet by remember { mutableStateOf(false) }
+    var showBookmarkEditorDialog by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
     var showClearDataDialog by remember { mutableStateOf(false) }
     var showFindBar by remember { mutableStateOf(false) }
@@ -301,6 +310,7 @@ fun GeckoBrowserScreen(
 
     fun captureCurrentSnapshot(tab: GeckoTabState?) {
         val view = geckoViewRef ?: return
+        if (isFullscreen || !view.isAttachedToWindow) return
         if (tab == null || tab.isStartPage || tab.session == null) return
         if (view.session !== tab.session) return
         runCatching {
@@ -328,6 +338,10 @@ fun GeckoBrowserScreen(
     }
 
     fun attachDelegates(tab: GeckoTabState, session: GeckoSession) {
+        if (tab.delegatesAttachedFor === session && session.contentDelegate != null) {
+            return
+        }
+        tab.delegatesAttachedFor = session
         GeckoMediaSnifferBridge.attachToSession(runtime, session)
         session.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onTitleChange(session: GeckoSession, title: String?) {
@@ -418,6 +432,9 @@ fun GeckoBrowserScreen(
                     if (delivered) return
                     delivered = true
                     mainHandler.post {
+                        if (isFullscreen) {
+                            runCatching { session.exitFullScreen() }
+                        }
                         val captured = DownloadInterceptor.buildCapturedDownload(
                             url = downloadUrl,
                             userAgent = ua.ifBlank { FALLBACK_FIREFOX_MOBILE_UA },
@@ -1472,7 +1489,7 @@ fun GeckoBrowserScreen(
                                                 }
                                             )
                                             DropdownMenuItem(
-                                                text = { Text(if (isBookmarked) "Remove bookmark" else "Bookmark page") },
+                                                text = { Text(if (isBookmarked) "Edit bookmark" else "Bookmark page") },
                                                 leadingIcon = {
                                                     Icon(
                                                         if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
@@ -1481,7 +1498,7 @@ fun GeckoBrowserScreen(
                                                 },
                                                 onClick = {
                                                     showOverflowMenu = false
-                                                    onToggleBookmark(activeTab.title, activeTab.url)
+                                                    showBookmarkEditorDialog = true
                                                 }
                                             )
                                             DropdownMenuItem(
@@ -1813,7 +1830,38 @@ fun GeckoBrowserScreen(
                 navigateTab(tab, url)
             },
             onDeleteBookmark = onDeleteBookmark,
-            onDismiss = { showBookmarksSheet = false }
+            onDismiss = { showBookmarksSheet = false },
+            folders = bookmarkFolders,
+            currentPageTitle = activeTab?.title?.takeIf { activeTab.isStartPage.not() },
+            currentPageUrl = activeTab?.url?.takeIf { !activeTab.isStartPage && DownloadInterceptor.isHttpUrl(it) },
+            onSaveBookmark = onSaveBookmark,
+            onUpdateBookmark = onUpdateBookmark,
+            onCreateFolder = onCreateBookmarkFolder,
+            onRenameFolder = onRenameBookmarkFolder,
+            onDeleteFolder = onDeleteBookmarkFolder
+        )
+    }
+
+    if (showBookmarkEditorDialog && activeTab != null && !activeTab.isStartPage) {
+        val existing = bookmarks.firstOrNull { it.url == activeTab.url }
+        BookmarkEditorDialog(
+            dialogTitle = if (existing != null) "Edit bookmark" else "Save bookmark",
+            initialTitle = existing?.title ?: activeTab.title.ifBlank { cleanHost(activeTab.url) },
+            url = activeTab.url,
+            initialFolderId = existing?.folderId,
+            folders = bookmarkFolders,
+            onSave = { title, folderId ->
+                onSaveBookmark(title, activeTab.url, folderId)
+                showBookmarkEditorDialog = false
+            },
+            onCreateFolder = onCreateBookmarkFolder,
+            onRemove = existing?.let { bm ->
+                {
+                    onDeleteBookmark(bm.id)
+                    showBookmarkEditorDialog = false
+                }
+            },
+            onDismiss = { showBookmarkEditorDialog = false }
         )
     }
 

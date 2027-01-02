@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -31,6 +32,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -39,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +49,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.turbodm.app.BuildConfig
@@ -83,10 +88,16 @@ fun SettingsScreen(
     onClearDesktopHosts: () -> Unit,
     onClearAllBrowsingData: () -> Unit,
     onCheckForUpdates: () -> Unit,
+    onDownloadAndInstallUpdate: () -> Unit,
+    onInstallDownloadedUpdate: () -> Unit,
     onOpenReleaseUrl: (String) -> Unit,
+    lastCrashLog: String? = null,
+    onCopyCrashLog: () -> Unit = {},
+    onClearCrashLog: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tc = LocalTurboColors.current
+    val clipboard = LocalClipboardManager.current
     var showAdvancedStrands by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
 
@@ -326,6 +337,8 @@ fun SettingsScreen(
                     Text("TurboDM v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleSmall)
                     Text(
                         text = when {
+                            updateState.isDownloading -> "Downloading ${updateState.info?.latestTag.orEmpty()}… ${updateState.downloadProgress}%"
+                            updateState.downloadedApkPath != null -> "Ready to install ${updateState.info?.latestTag.orEmpty()}"
                             updateState.isChecking -> "Checking GitHub Releases…"
                             updateState.info?.hasUpdate == true -> "Update available: ${updateState.info.latestTag}"
                             updateState.info != null -> "Up to date (${updateState.info.latestTag})"
@@ -333,47 +346,120 @@ fun SettingsScreen(
                             else -> "Build ${BuildConfig.VERSION_CODE} · MD5-MD5/TurboDM"
                         },
                         style = MaterialTheme.typography.bodySmall.merge(TabularStyle),
-                        color = if (updateState.info?.hasUpdate == true) tc.accent else tc.textMuted
+                        color = if (updateState.info?.hasUpdate == true || updateState.isDownloading) tc.accent else tc.textMuted
                     )
                 }
             }
 
-            if (updateState.info?.hasUpdate == true) {
-                Button(
-                    onClick = { onOpenReleaseUrl(updateState.info.apkUrl ?: updateState.info.releaseUrl) },
-                    shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = tc.accent, contentColor = tc.onAccent),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Rounded.SystemUpdate, null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Download ${updateState.info.latestTag}", fontWeight = FontWeight.Bold)
-                }
-            } else {
-                OutlinedButton(
-                    onClick = onCheckForUpdates,
-                    enabled = !updateState.isChecking,
-                    shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (updateState.isChecking) {
-                        CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = tc.accent)
-                    } else {
-                        Icon(Icons.Rounded.SystemUpdate, null, modifier = Modifier.size(16.dp))
+            if (updateState.isDownloading) {
+                LinearProgressIndicator(
+                    progress = { (updateState.downloadProgress / 100f).coerceIn(0f, 1f) },
+                    color = tc.accent,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                )
+            }
+
+            when {
+                updateState.downloadedApkPath != null -> {
+                    Button(
+                        onClick = onInstallDownloadedUpdate,
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = tc.accent, contentColor = tc.onAccent),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.SystemUpdate, null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Install ${updateState.info?.latestTag.orEmpty()}", fontWeight = FontWeight.Bold)
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (updateState.isChecking) "Checking…" else "Check for updates")
+                }
+                updateState.info?.hasUpdate == true -> {
+                    Button(
+                        onClick = onDownloadAndInstallUpdate,
+                        enabled = !updateState.isDownloading,
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = tc.accent, contentColor = tc.onAccent),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (updateState.isDownloading) {
+                            CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = tc.onAccent)
+                        } else {
+                            Icon(Icons.Rounded.SystemUpdate, null, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            if (updateState.isDownloading) "Downloading… ${updateState.downloadProgress}%"
+                            else "Update to ${updateState.info.latestTag}",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                else -> {
+                    OutlinedButton(
+                        onClick = onCheckForUpdates,
+                        enabled = !updateState.isChecking,
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (updateState.isChecking) {
+                            CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = tc.accent)
+                        } else {
+                            Icon(Icons.Rounded.SystemUpdate, null, modifier = Modifier.size(16.dp))
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (updateState.isChecking) "Checking…" else "Check for updates")
+                    }
                 }
             }
 
-            Text(
-                text = "View releases on GitHub",
-                style = MaterialTheme.typography.bodySmall,
-                color = tc.textMuted,
-                modifier = Modifier
-                    .clickable { onOpenReleaseUrl(UpdateChecker.RELEASES_PAGE) }
-                    .padding(top = 2.dp)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "View releases on GitHub",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tc.textMuted,
+                    modifier = Modifier
+                        .clickable {
+                            onOpenReleaseUrl(updateState.info?.releaseUrl ?: UpdateChecker.RELEASES_PAGE)
+                        }
+                        .padding(top = 2.dp)
+                )
+            }
+
+            if (!lastCrashLog.isNullOrBlank()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Last crash log available",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tc.warning
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(lastCrashLog))
+                                onCopyCrashLog()
+                            }
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(14.dp), tint = tc.accent)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Copy", color = tc.accent)
+                        }
+                        TextButton(onClick = onClearCrashLog) {
+                            Text("Clear", color = tc.textMuted)
+                        }
+                    }
+                }
+            }
         }
         }
     }

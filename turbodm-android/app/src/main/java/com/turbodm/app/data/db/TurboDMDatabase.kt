@@ -12,10 +12,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DownloadEntity::class,
         ChunkEntity::class,
         BookmarkEntity::class,
+        BookmarkFolderEntity::class,
         HistoryEntity::class,
         SavedTabEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class TurboDMDatabase : RoomDatabase() {
@@ -60,6 +61,25 @@ abstract class TurboDMDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `bookmark_folders` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `parentFolderId` INTEGER,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_bookmark_folders_parentFolderId` ON `bookmark_folders` (`parentFolderId`)"
+                )
+                db.execSQL("ALTER TABLE `bookmarks` ADD COLUMN `folderId` INTEGER")
+            }
+        }
+
         fun getInstance(context: Context): TurboDMDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -67,7 +87,7 @@ abstract class TurboDMDatabase : RoomDatabase() {
                     TurboDMDatabase::class.java,
                     "turbodm.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

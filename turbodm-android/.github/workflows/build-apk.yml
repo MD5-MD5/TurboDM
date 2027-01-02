@@ -127,12 +127,11 @@ jobs:
             Automated APK build for **TurboDM 2.0** (branch `${{ github.ref_name }}`, commit `${{ github.sha }}`).
 
             ### What's New in 2.0 (Mozilla GeckoView 137)
-            - **IDM-style Video Download Button**: a floating Volt pill appears whenever a video plays in the browser (powered by a built-in GeckoView WebExtension with cookie/referer handoff)
-            - **Format & Resolution Grab Sheet**: tap the pill to pick available video formats & resolutions, rename the file inline, choose **Eco (4)** / **Balanced (16)** / **Turbo (32)** strands, and tap **Accelerate** to start downloading immediately
-            - **Adaptive Streams (Phase 1)**: HLS (`.m3u8`) and DASH (`.mpd`) playlists are honestly labeled as **Stream** with a one-tap **Copy** link button
-            - **Video Button Toggle**: enable or disable the floating video button anytime in **You → Browser**
-            - **Embedded Mozilla GeckoView 137 engine**: standalone-grade Firefox browser inside TurboDM with automatic download capture, long-press Grab, Chrome/Brave-style tabs, swipe-to-switch address bar, full back navigation chain, and ETP `STRICT` shield
-            - **Now History & Clear Telemetry**: filter pills (**All**, **Active**, **Paused**, **Completed**, **Cancelled**), pinned `%` & ETA on the speed line, Library Media3 player, and persistent signing keystore
+            - **Stability & Video Crash Fixes**: eliminated per-recomposition `GeckoSession` delegate thrashing, added rate-limiting/cache caps to the built-in video sniffer extension for heavy streaming pages, guarded fullscreen snapshot capture, and added an optional crash-log copier in **You → About** if an error ever occurs
+            - **Working In-App Updater**: checks both stable and `-redesign` pre-releases, downloads the APK directly with live `%` progress, and launches Android's installer in place
+            - **Focused 3-Tab Navigation (`Now · Browse · You`)**: removed the redundant **Library** tab; tapping any completed video or audio download in **Now** opens straight in the built-in Media3 player
+            - **Firefox-style Bookmark Folders & Subfolders**: create nested folders/subfolders, navigate with breadcrumbs, rename/delete folders, and save/edit/move bookmarks into any folder (Room DB v3 migration)
+            - **IDM-style Video Download Button**: floating Volt pill on detected videos with format & resolution picker, inline rename, Eco/Balanced/Turbo strands, and Phase 1 HLS/DASH copy-link
 
             ### Install on Android
             1. Tap **${{ steps.prepare_apk.outputs.apk_name }}** below to download (`arm64-v8a` build with embedded GeckoView engine).

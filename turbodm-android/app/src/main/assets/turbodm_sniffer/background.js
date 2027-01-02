@@ -4,14 +4,18 @@
   const NATIVE_APP = "turbodm";
   const MIN_DIRECT_BYTES = 200 * 1024; // Skip tiny preview blips / ad pixels
   const MIN_TS_STANDALONE_BYTES = 5 * 1024 * 1024; // Skip HLS .ts segments unless huge standalone video
-  const MAX_HEADER_CACHE = 400;
-  const MAX_SENT_CACHE = 500;
-  const DEDUPE_MS = 2500;
+  const MAX_HEADER_CACHE = 200;
+  const MAX_SENT_CACHE = 250;
+  const DEDUPE_MS = 4500;
+  const MAX_MESSAGES_PER_SEC = 6;
+  let windowStartMs = 0;
+  let windowCount = 0;
 
   const IGNORED_EXTENSIONS = new Set([
     "js", "mjs", "css", "html", "htm", "php", "asp", "aspx", "jsp",
     "png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "bmp", "avif",
-    "woff", "woff2", "ttf", "otf", "eot", "map", "vtt", "srt", "ass", "json", "xml"
+    "woff", "woff2", "ttf", "otf", "eot", "map", "vtt", "srt", "ass", "json", "xml",
+    "m4s", "cmfv", "cmfa"
   ]);
 
   const VIDEO_EXTENSIONS = new Set([
@@ -111,6 +115,17 @@
     }
   }
 
+  function allowRate() {
+    const now = Date.now();
+    if (now - windowStartMs >= 1000) {
+      windowStartMs = now;
+      windowCount = 0;
+    }
+    if (windowCount >= MAX_MESSAGES_PER_SEC) return false;
+    windowCount += 1;
+    return true;
+  }
+
   function shouldSkipByThrottle(url, sizeBytes) {
     const key = stripQueryKeyForDedupe(url);
     const now = Date.now();
@@ -118,6 +133,7 @@
     if (prev && now - prev.at < DEDUPE_MS && sizeBytes <= prev.sizeBytes) {
       return true;
     }
+    if (!allowRate()) return true;
     recentSentByUrl.set(key, { at: now, sizeBytes });
     pruneMap(recentSentByUrl, MAX_SENT_CACHE);
     return false;
@@ -134,12 +150,14 @@
   browser.webRequest.onBeforeSendHeaders.addListener(
     (details) => {
       if (!isHttpUrl(details.url)) return;
+      const ext = parseExtension(details.url);
+      if (ext && IGNORED_EXTENSIONS.has(ext)) return;
       const referer = getHeader(details.requestHeaders, "referer");
       const userAgent = getHeader(details.requestHeaders, "user-agent");
       requestHeadersById.set(details.requestId, { referer, userAgent });
       pruneMap(requestHeadersById, MAX_HEADER_CACHE);
     },
-    { urls: ["<all_urls>"], types: ["media", "xmlhttprequest", "other", "object"] },
+    { urls: ["<all_urls>"], types: ["media", "xmlhttprequest", "object"] },
     ["requestHeaders"]
   );
 

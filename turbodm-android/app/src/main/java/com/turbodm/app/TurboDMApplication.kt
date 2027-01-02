@@ -8,6 +8,7 @@ import com.turbodm.app.browser.AdBlockEngine
 import com.turbodm.app.data.db.TurboDMDatabase
 import com.turbodm.app.data.preferences.SettingsRepository
 import com.turbodm.app.engine.DownloadManager
+import com.turbodm.app.util.CrashReporter
 
 class TurboDMApplication : Application() {
 
@@ -25,6 +26,7 @@ class TurboDMApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        CrashReporter.install(this)
         createNotificationChannels()
         database = TurboDMDatabase.getInstance(this)
         settingsRepository = SettingsRepository(this)
