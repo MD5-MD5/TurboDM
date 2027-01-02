@@ -362,8 +362,8 @@ fun GeckoBrowserScreen(
                 val isMedia = element.type == GeckoSession.ContentDelegate.ContextElement.TYPE_VIDEO ||
                     element.type == GeckoSession.ContentDelegate.ContextElement.TYPE_AUDIO ||
                     element.type == GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE
-                val label = element.linkText?.takeIf { it.isNotBlank() }
-                    ?: element.title?.takeIf { it.isNotBlank() }
+                val label = element.title?.takeIf { it.isNotBlank() }
+                    ?: element.altText?.takeIf { it.isNotBlank() }
                     ?: cleanHost(targetUrl)
                 contextMenuTarget = GeckoContextMenuTarget(
                     url = targetUrl,
