@@ -1227,7 +1227,7 @@ fun GeckoBrowserScreen(
                             detectedMedia.isNotEmpty() &&
                             activeTab.videoButtonDismissedUrl != currentPageKey
 
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = showVideoPill,
                             enter = fadeIn(),
                             exit = fadeOut(),
