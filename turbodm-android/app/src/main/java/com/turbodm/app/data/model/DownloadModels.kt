@@ -99,6 +99,21 @@ enum class SpeedPreset(val label: String, val strands: Int, val subtitle: String
     }
 }
 
+data class VideoVariantOption(
+    val url: String,
+    val label: String,
+    val formatLabel: String,
+    val resolutionLabel: String? = null,
+    val sizeBytes: Long = -1L,
+    val mimeType: String? = null,
+    val suggestedFileName: String? = null,
+    val cookies: String? = null,
+    val referer: String? = null,
+    val userAgent: String? = null,
+    val isStreamPlaylist: Boolean = false,
+    val durationSec: Int = 0
+)
+
 data class CapturedDownload(
     val url: String,
     val suggestedFileName: String,
@@ -108,7 +123,8 @@ data class CapturedDownload(
     val referer: String?,
     val cookies: String?,
     val supportsRanges: Boolean = true,
-    val isProbing: Boolean = false
+    val isProbing: Boolean = false,
+    val videoVariants: List<VideoVariantOption> = emptyList()
 )
 
 data class AppSettings(
@@ -119,6 +135,7 @@ data class AppSettings(
     val popupBlockerEnabled: Boolean = true,
     val adBlockerEnabled: Boolean = true,
     val blockExternalApps: Boolean = true,
+    val videoDownloadButtonEnabled: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.DARK,
     val searchEngine: SearchEngine = SearchEngine.GOOGLE,
     val launchTab: DefaultLaunchTab = DefaultLaunchTab.SMART,

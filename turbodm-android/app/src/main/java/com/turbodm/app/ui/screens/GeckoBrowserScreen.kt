@@ -62,6 +62,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Stream
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -117,15 +118,20 @@ import androidx.compose.ui.zIndex
 import com.turbodm.app.browser.AdBlockStats
 import com.turbodm.app.browser.DownloadInterceptor
 import com.turbodm.app.browser.GECKO_START_PAGE_URL
+import com.turbodm.app.browser.GeckoMediaSnifferBridge
 import com.turbodm.app.browser.GeckoRuntimeManager
 import com.turbodm.app.browser.GeckoTabState
 import com.turbodm.app.browser.GeckoTabStore
+import com.turbodm.app.browser.MediaSniffer
+import com.turbodm.app.browser.SniffedResource
 import com.turbodm.app.data.db.BookmarkEntity
 import com.turbodm.app.data.db.DownloadWithChunks
 import com.turbodm.app.data.db.HistoryEntity
 import com.turbodm.app.data.db.SavedTabEntity
 import com.turbodm.app.data.model.CapturedDownload
 import com.turbodm.app.data.model.SearchEngine
+import com.turbodm.app.data.model.VideoVariantOption
+import com.turbodm.app.engine.FilenameUtils
 import com.turbodm.app.ui.components.ClearBrowsingDataDialog
 import com.turbodm.app.ui.theme.LocalTurboColors
 import com.turbodm.app.ui.theme.TabularStyle
@@ -190,6 +196,7 @@ fun GeckoBrowserScreen(
     popupBlockerEnabled: Boolean,
     adBlockerEnabled: Boolean,
     blockExternalApps: Boolean,
+    videoDownloadButtonEnabled: Boolean = true,
     searchEngine: SearchEngine,
     desktopHosts: Set<String>,
     blockedAdsCount: Int,
@@ -321,6 +328,7 @@ fun GeckoBrowserScreen(
     }
 
     fun attachDelegates(tab: GeckoTabState, session: GeckoSession) {
+        GeckoMediaSnifferBridge.attachToSession(runtime, session)
         session.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 if (!title.isNullOrBlank()) {
@@ -442,6 +450,9 @@ fun GeckoBrowserScreen(
             ) {
                 val newUrl = url.orEmpty()
                 if (newUrl.isBlank() || newUrl == "about:blank") return
+                if (newUrl.substringBefore('#') != tab.url.substringBefore('#')) {
+                    tab.clearSniffedMedia()
+                }
                 tab.url = newUrl
                 tab.lastRequestedUrl = newUrl
                 tab.isSecure = newUrl.startsWith("https://", ignoreCase = true)
@@ -539,6 +550,12 @@ fun GeckoBrowserScreen(
 
         session.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
+                if (url.isNotBlank() &&
+                    url != "about:blank" &&
+                    url.substringBefore('#') != tab.url.substringBefore('#')
+                ) {
+                    tab.clearSniffedMedia()
+                }
                 tab.isLoading = true
                 tab.progress = 8
                 tab.blockedCount = 0
@@ -643,6 +660,9 @@ fun GeckoBrowserScreen(
         isEditingAddress = false
         tab.errorTitle = null
         tab.errorMessage = null
+        if (target.substringBefore('#') != tab.url.substringBefore('#')) {
+            tab.clearSniffedMedia()
+        }
         tab.lastRequestedUrl = target
         tab.url = target
         tab.title = if (target == GECKO_START_PAGE_URL) "New Tab" else cleanHost(target)
@@ -679,8 +699,9 @@ fun GeckoBrowserScreen(
         isEditingAddress = true
     }
 
-    // Initialize saved tabs once per process
+    // Initialize saved tabs and built-in video sniffer extension once per process
     LaunchedEffect(Unit) {
+        GeckoMediaSnifferBridge.ensureInstalled(runtime)
         if (!GeckoTabStore.initialized) {
             val saved = runCatching { onLoadSavedTabs() }.getOrDefault(emptyList())
             GeckoTabStore.ensureInitialized(saved, desktopHosts)
@@ -1179,6 +1200,115 @@ fun GeckoBrowserScreen(
                                         )
                                     ) {
                                         Text("Try again", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+
+                        // IDM-style floating video download pill
+                        val currentPageKey = activeTab.url.substringBefore('#')
+                        val detectedMedia = activeTab.sniffedMedia.toList()
+                        val directVideos = detectedMedia
+                            .filter { !it.isStreamPlaylist }
+                            .sortedWith(
+                                compareByDescending<SniffedResource> { it.resolutionHeightRank }
+                                    .thenByDescending { it.sizeBytes }
+                                    .thenByDescending { it.detectedAtMs }
+                            )
+                        val streamPlaylists = detectedMedia
+                            .filter { it.isStreamPlaylist }
+                            .sortedWith(
+                                compareByDescending<SniffedResource> { it.resolutionHeightRank }
+                                    .thenByDescending { it.detectedAtMs }
+                            )
+                        val showVideoPill = videoDownloadButtonEnabled &&
+                            !isFullscreen &&
+                            activeTab.errorTitle == null &&
+                            detectedMedia.isNotEmpty() &&
+                            activeTab.videoButtonDismissedUrl != currentPageKey
+
+                        AnimatedVisibility(
+                            visible = showVideoPill,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 12.dp, bottom = 12.dp)
+                        ) {
+                            val isStreamOnly = directVideos.isEmpty() && streamPlaylists.isNotEmpty()
+                            val primaryVideo = directVideos.firstOrNull() ?: streamPlaylists.firstOrNull()
+                            val pillLabel = when {
+                                directVideos.size > 1 -> "${directVideos.size} videos"
+                                primaryVideo != null && !isStreamOnly -> {
+                                    val res = primaryVideo.resolutionLabel
+                                    val size = primaryVideo.sizeBytes.takeIf { it > 0L }?.let(FilenameUtils::formatBytes)
+                                    when {
+                                        res != null && size != null -> "$res · $size"
+                                        res != null -> "Download · $res"
+                                        size != null -> "Video · $size"
+                                        else -> "Download video"
+                                    }
+                                }
+                                streamPlaylists.size > 1 -> "${streamPlaylists.size} streams"
+                                primaryVideo != null -> "Stream (.${primaryVideo.formatLabel.lowercase()})"
+                                else -> "Download video"
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (isStreamOnly) MaterialTheme.colorScheme.surface else tc.accent,
+                                contentColor = if (isStreamOnly) tc.warning else tc.onAccent,
+                                border = if (isStreamOnly) BorderStroke(1.2.dp, tc.warning.copy(alpha = 0.65f)) else null,
+                                shadowElevation = 8.dp
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.height(42.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier
+                                            .clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                val fallbackUa = FALLBACK_FIREFOX_MOBILE_UA
+                                                val captured = buildVideoGrabCapture(
+                                                    tab = activeTab,
+                                                    directVideos = directVideos,
+                                                    streamPlaylists = streamPlaylists,
+                                                    fallbackUa = fallbackUa
+                                                )
+                                                if (captured != null) {
+                                                    onDownloadCapturedState(captured)
+                                                }
+                                            }
+                                            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isStreamOnly) Icons.Rounded.Stream else Icons.Rounded.Download,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = pillLabel,
+                                            style = MaterialTheme.typography.labelLarge.merge(TabularStyle).copy(fontWeight = FontWeight.Bold),
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(end = 6.dp)
+                                            .size(28.dp)
+                                            .clickable {
+                                                activeTab.videoButtonDismissedUrl = currentPageKey
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Hide video button",
+                                            modifier = Modifier.size(15.dp)
+                                        )
                                     }
                                 }
                             }
@@ -1984,4 +2114,51 @@ private fun shareText(context: Context, text: String) {
         }
         context.startActivity(Intent.createChooser(intent, "Share link").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
+}
+
+private fun buildVideoGrabCapture(
+    tab: GeckoTabState,
+    directVideos: List<SniffedResource>,
+    streamPlaylists: List<SniffedResource>,
+    fallbackUa: String
+): CapturedDownload? {
+    val primary = directVideos.firstOrNull() ?: streamPlaylists.firstOrNull() ?: return null
+    val pageHost = cleanHost(tab.url).takeIf { it.isNotBlank() && it.contains('.') }
+    val pageReferer = tab.url.takeIf { DownloadInterceptor.isHttpUrl(it) }
+
+    fun toOption(res: SniffedResource): VideoVariantOption {
+        val labelBase = res.displayName
+            .substringBeforeLast('.', res.displayName)
+            .takeIf { it.isNotBlank() && it.length >= 3 }
+            ?: pageHost
+            ?: cleanHost(res.url)
+        return VideoVariantOption(
+            url = res.url,
+            label = labelBase,
+            formatLabel = res.formatLabel,
+            resolutionLabel = res.resolutionLabel,
+            sizeBytes = res.sizeBytes,
+            mimeType = res.mimeType,
+            suggestedFileName = FilenameUtils.sanitize(res.fileName),
+            cookies = res.cookies,
+            referer = res.referer ?: pageReferer,
+            userAgent = res.userAgent ?: fallbackUa,
+            isStreamPlaylist = res.isStreamPlaylist,
+            durationSec = res.durationSec
+        )
+    }
+
+    val allVariants = (directVideos + streamPlaylists).map(::toOption)
+    return CapturedDownload(
+        url = primary.url,
+        suggestedFileName = FilenameUtils.sanitize(primary.fileName),
+        mimeType = primary.mimeType,
+        contentLength = primary.sizeBytes,
+        userAgent = primary.userAgent?.takeIf { it.isNotBlank() } ?: fallbackUa,
+        referer = primary.referer?.takeIf { it.isNotBlank() } ?: pageReferer,
+        cookies = primary.cookies,
+        supportsRanges = !primary.isStreamPlaylist,
+        isProbing = !primary.isStreamPlaylist,
+        videoVariants = allVariants
+    )
 }

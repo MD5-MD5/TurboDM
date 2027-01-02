@@ -75,6 +75,7 @@ fun SettingsScreen(
     onPopupBlockerChange: (Boolean) -> Unit,
     onAdBlockerChange: (Boolean) -> Unit,
     onBlockExternalAppsChange: (Boolean) -> Unit,
+    onVideoDownloadButtonChange: (Boolean) -> Unit,
     onUpdateAdBlockLists: () -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onSearchEngineChange: (SearchEngine) -> Unit,
@@ -238,6 +239,13 @@ fun SettingsScreen(
 
         // Browser Card
         SettingsCard(label = "BROWSER") {
+            SettingsToggleRow(
+                title = "Video download button",
+                subtitle = "Shows a floating Grab button when a video plays",
+                checked = settings.videoDownloadButtonEnabled,
+                onCheckedChange = onVideoDownloadButtonChange
+            )
+
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Search engine", style = MaterialTheme.typography.bodyMedium)
                 FlowRow(

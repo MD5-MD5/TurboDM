@@ -140,9 +140,53 @@ class GeckoTabState(
     var snapshot by mutableStateOf<Bitmap?>(null)
     var session: GeckoSession? = null
     var lastRequestedUrl: String = initialUrl
+    val sniffedMedia = mutableStateListOf<SniffedResource>()
+    var videoButtonDismissedUrl by mutableStateOf<String?>(null)
 
     val isStartPage: Boolean
         get() = url.isBlank() || url == "about:blank" || url == GECKO_START_PAGE_URL
+
+    fun clearSniffedMedia() {
+        if (sniffedMedia.isNotEmpty()) {
+            sniffedMedia.clear()
+        }
+        videoButtonDismissedUrl = null
+    }
+
+    fun recordSniffedMedia(resource: SniffedResource) {
+        val key = MediaSniffer.normalizeKey(resource.url)
+        val existingIdx = sniffedMedia.indexOfFirst { MediaSniffer.normalizeKey(it.url) == key }
+        if (existingIdx >= 0) {
+            val prev = sniffedMedia[existingIdx]
+            val merged = prev.copy(
+                fileName = if (resource.fileName.length > prev.fileName.length && !resource.fileName.startsWith("video.")) {
+                    resource.fileName
+                } else {
+                    prev.fileName
+                },
+                referer = resource.referer?.takeIf { it.isNotBlank() } ?: prev.referer,
+                sizeBytes = maxOf(prev.sizeBytes, resource.sizeBytes),
+                width = if (resource.width > 0) resource.width else prev.width,
+                height = if (resource.height > 0) resource.height else prev.height,
+                durationSec = if (resource.durationSec > 0) resource.durationSec else prev.durationSec,
+                mimeType = resource.mimeType?.takeIf { it.isNotBlank() } ?: prev.mimeType,
+                cookies = resource.cookies?.takeIf { it.isNotBlank() } ?: prev.cookies,
+                userAgent = resource.userAgent?.takeIf { it.isNotBlank() } ?: prev.userAgent,
+                title = resource.title?.takeIf { it.isNotBlank() } ?: prev.title,
+                isStreamPlaylist = prev.isStreamPlaylist || resource.isStreamPlaylist,
+                isDirectVideo = prev.isDirectVideo || resource.isDirectVideo
+            )
+            sniffedMedia[existingIdx] = merged
+        } else {
+            // Keep list bounded and newest high-value entries visible
+            if (sniffedMedia.size >= 24) {
+                val dropIdx = sniffedMedia.indexOfLast { it.isStreamPlaylist }
+                    .takeIf { it >= 0 } ?: (sniffedMedia.lastIndex)
+                sniffedMedia.removeAt(dropIdx)
+            }
+            sniffedMedia.add(0, resource)
+        }
+    }
 
     fun createOrGetSession(
         runtime: GeckoRuntime,

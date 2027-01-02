@@ -127,11 +127,12 @@ jobs:
             Automated APK build for **TurboDM 2.0** (branch `${{ github.ref_name }}`, commit `${{ github.sha }}`).
 
             ### What's New in 2.0 (Mozilla GeckoView 137)
-            - **Embedded Mozilla GeckoView 137 engine**: a standalone-grade Firefox browser runs 100% inside TurboDM — no Share-link step or external browser switching
-            - **Automatic Download Capture**: every download click/response is intercepted automatically via GeckoView (`onExternalResponse`) after redirects/Cloudflare complete and opens straight in TurboDM's 32-strand **Grab** sheet
-            - **Long-press Grab**: long-press any link, video, audio, or image for **Grab with TurboDM**, **Open in new tab**, **Open in private tab**, **Copy**, or **Share**
-            - **Chrome/Brave-style Tabs & Real Private Mode**: single `GeckoView` engine with instant `GeckoSession` tab switching, live page snapshots, swipe-to-close with **Undo**, isolated Private lane, and persistent normal tabs
-            - **Obsidian + Volt design system**: 4 destinations (**Now**, **Browse**, **Library**, **You**), non-collapsing Omnibox editor, Mozilla Enhanced Tracking Protection (`STRICT`), per-site Desktop mode, Find-in-page, `<select>` dropdowns & file uploads, Media3 player, and persistent signing keystore
+            - **IDM-style Video Download Button**: a floating Volt pill appears whenever a video plays in the browser (powered by a built-in GeckoView WebExtension with cookie/referer handoff)
+            - **Format & Resolution Grab Sheet**: tap the pill to pick available video formats & resolutions, rename the file inline, choose **Eco (4)** / **Balanced (16)** / **Turbo (32)** strands, and tap **Accelerate** to start downloading immediately
+            - **Adaptive Streams (Phase 1)**: HLS (`.m3u8`) and DASH (`.mpd`) playlists are honestly labeled as **Stream** with a one-tap **Copy** link button
+            - **Video Button Toggle**: enable or disable the floating video button anytime in **You → Browser**
+            - **Embedded Mozilla GeckoView 137 engine**: standalone-grade Firefox browser inside TurboDM with automatic download capture, long-press Grab, Chrome/Brave-style tabs, swipe-to-switch address bar, full back navigation chain, and ETP `STRICT` shield
+            - **Now History & Clear Telemetry**: filter pills (**All**, **Active**, **Paused**, **Completed**, **Cancelled**), pinned `%` & ETA on the speed line, Library Media3 player, and persistent signing keystore
 
             ### Install on Android
             1. Tap **${{ steps.prepare_apk.outputs.apk_name }}** below to download (`arm64-v8a` build with embedded GeckoView engine).

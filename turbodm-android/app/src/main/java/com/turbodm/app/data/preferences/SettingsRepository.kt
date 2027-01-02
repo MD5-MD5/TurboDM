@@ -29,6 +29,7 @@ class SettingsRepository(private val context: Context) {
         val POPUP_BLOCKER = booleanPreferencesKey("popup_blocker")
         val AD_BLOCKER = booleanPreferencesKey("ad_blocker")
         val BLOCK_EXTERNAL_APPS = booleanPreferencesKey("block_external_apps")
+        val VIDEO_DOWNLOAD_BUTTON = booleanPreferencesKey("video_download_button")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val SEARCH_ENGINE = stringPreferencesKey("search_engine")
         val LAUNCH_TAB = stringPreferencesKey("launch_tab")
@@ -44,6 +45,7 @@ class SettingsRepository(private val context: Context) {
             popupBlockerEnabled = prefs[Keys.POPUP_BLOCKER] ?: true,
             adBlockerEnabled = prefs[Keys.AD_BLOCKER] ?: true,
             blockExternalApps = prefs[Keys.BLOCK_EXTERNAL_APPS] ?: true,
+            videoDownloadButtonEnabled = prefs[Keys.VIDEO_DOWNLOAD_BUTTON] ?: true,
             themeMode = ThemeMode.fromName(prefs[Keys.THEME_MODE] ?: ThemeMode.DARK.name),
             searchEngine = SearchEngine.fromName(prefs[Keys.SEARCH_ENGINE] ?: SearchEngine.GOOGLE.name),
             launchTab = DefaultLaunchTab.fromName(prefs[Keys.LAUNCH_TAB] ?: DefaultLaunchTab.SMART.name),
@@ -79,6 +81,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setBlockExternalApps(enabled: Boolean) {
         context.dataStore.edit { it[Keys.BLOCK_EXTERNAL_APPS] = enabled }
+    }
+
+    suspend fun setVideoDownloadButtonEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.VIDEO_DOWNLOAD_BUTTON] = enabled }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {

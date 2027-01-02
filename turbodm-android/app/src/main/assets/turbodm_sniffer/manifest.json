@@ -1,0 +1,32 @@
+{
+  "manifest_version": 2,
+  "name": "TurboDM Video Sniffer",
+  "version": "1.0.0",
+  "description": "Detects playable videos and streams for TurboDM's multi-strand download accelerator.",
+  "incognito": "spanning",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "sniffer@turbodm.app"
+    }
+  },
+  "permissions": [
+    "webRequest",
+    "cookies",
+    "tabs",
+    "<all_urls>",
+    "geckoViewAddons",
+    "nativeMessaging",
+    "nativeMessagingFromContent"
+  ],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ]
+}

@@ -22,6 +22,7 @@ import com.turbodm.app.data.model.DownloadStatus
 import com.turbodm.app.data.model.SearchEngine
 import com.turbodm.app.data.model.ThemeMode
 import com.turbodm.app.data.model.UpdateInfo
+import com.turbodm.app.data.model.VideoVariantOption
 import com.turbodm.app.engine.FilenameUtils
 import com.turbodm.app.engine.UpdateChecker
 import kotlinx.coroutines.delay
@@ -353,23 +354,82 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        if (_capturedDownload.value?.url == captured.url) return
+        if (_capturedDownload.value?.url == captured.url &&
+            _capturedDownload.value?.videoVariants == captured.videoVariants
+        ) {
+            return
+        }
         _capturedDownload.value = captured
+        probeCapturedAsync(captured)
+    }
 
+    fun selectCapturedVariant(variant: VideoVariantOption) {
+        val current = _capturedDownload.value ?: return
+        if (variant.isStreamPlaylist || !DownloadInterceptor.isHttpUrl(variant.url)) return
+        val nextName = variant.suggestedFileName?.let { FilenameUtils.sanitize(it) }
+            ?: FilenameUtils.deriveFileName(variant.url, null, variant.mimeType)
+        val updated = current.copy(
+            url = variant.url,
+            suggestedFileName = nextName,
+            mimeType = variant.mimeType ?: current.mimeType,
+            contentLength = variant.sizeBytes,
+            userAgent = variant.userAgent?.takeIf { it.isNotBlank() } ?: current.userAgent,
+            referer = variant.referer?.takeIf { it.isNotBlank() } ?: current.referer,
+            cookies = variant.cookies?.takeIf { it.isNotBlank() } ?: current.cookies,
+            supportsRanges = true,
+            isProbing = true
+        )
+        _capturedDownload.value = updated
+        probeCapturedAsync(updated)
+    }
+
+    private fun probeCapturedAsync(target: CapturedDownload) {
         viewModelScope.launch {
-            val probe = runCatching { downloadManager.probeCaptured(captured) }.getOrNull()
+            val probe = runCatching { downloadManager.probeCaptured(target) }.getOrNull()
             val current = _capturedDownload.value ?: return@launch
-            if (current.url != captured.url) return@launch
+            if (current.url != target.url) return@launch
 
-            val updatedName = probe?.suggestedFileName?.let { FilenameUtils.sanitize(it) }
-                ?: current.suggestedFileName
+            val probeName = probe?.suggestedFileName?.let { FilenameUtils.sanitize(it) }
+            val updatedName = when {
+                current.videoVariants.isNotEmpty() && !current.suggestedFileName.isNullOrBlank() -> {
+                    val base = current.suggestedFileName.substringBeforeLast('.', current.suggestedFileName).lowercase()
+                    if (base.isBlank() || base in setOf("video", "videoplayback", "download", "file", "index")) {
+                        probeName ?: current.suggestedFileName
+                    } else {
+                        current.suggestedFileName
+                    }
+                }
+                else -> probeName ?: current.suggestedFileName
+            }
+            val updatedLength = if (probe != null && probe.contentLength > 0L) {
+                probe.contentLength
+            } else {
+                current.contentLength
+            }
+            val updatedMime = probe?.mimeType ?: current.mimeType
+            val updatedVariants = if (current.videoVariants.isNotEmpty()) {
+                current.videoVariants.map { v ->
+                    if (v.url == target.url) {
+                        v.copy(
+                            sizeBytes = if (updatedLength > 0L) updatedLength else v.sizeBytes,
+                            mimeType = updatedMime ?: v.mimeType
+                        )
+                    } else {
+                        v
+                    }
+                }
+            } else {
+                current.videoVariants
+            }
             _capturedDownload.value = current.copy(
                 url = probe?.finalUrl ?: current.url,
                 suggestedFileName = updatedName,
-                mimeType = probe?.mimeType ?: current.mimeType,
-                contentLength = if (probe != null && probe.contentLength > 0L) probe.contentLength else current.contentLength,
+                mimeType = updatedMime,
+                contentLength = updatedLength,
+                cookies = current.cookies,
                 supportsRanges = probe?.supportsRanges ?: false,
-                isProbing = false
+                isProbing = false,
+                videoVariants = updatedVariants
             )
         }
     }
@@ -505,6 +565,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setBlockExternalApps(enabled: Boolean) {
         viewModelScope.launch { settingsRepo.setBlockExternalApps(enabled) }
+    }
+
+    fun setVideoDownloadButtonEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setVideoDownloadButtonEnabled(enabled) }
     }
 
     fun setThemeMode(mode: ThemeMode) {

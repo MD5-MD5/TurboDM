@@ -136,6 +136,7 @@ fun TurboDMApp(viewModel: MainViewModel) {
                     popupBlockerEnabled = settings.popupBlockerEnabled,
                     adBlockerEnabled = settings.adBlockerEnabled,
                     blockExternalApps = settings.blockExternalApps,
+                    videoDownloadButtonEnabled = settings.videoDownloadButtonEnabled,
                     searchEngine = settings.searchEngine,
                     desktopHosts = settings.desktopHosts,
                     blockedAdsCount = blockedAds,
@@ -217,6 +218,7 @@ fun TurboDMApp(viewModel: MainViewModel) {
                     onPopupBlockerChange = viewModel::setPopupBlockerEnabled,
                     onAdBlockerChange = viewModel::setAdBlockerEnabled,
                     onBlockExternalAppsChange = viewModel::setBlockExternalApps,
+                    onVideoDownloadButtonChange = viewModel::setVideoDownloadButtonEnabled,
                     onUpdateAdBlockLists = viewModel::updateAdBlockLists,
                     onThemeModeChange = viewModel::setThemeMode,
                     onSearchEngineChange = viewModel::setSearchEngine,
@@ -324,7 +326,9 @@ fun TurboDMApp(viewModel: MainViewModel) {
             defaultConnections = settings.defaultConnections,
             onStart = viewModel::startCapturedDownload,
             onOpenInBrowser = viewModel::openUrlInBrowser,
-            onDismiss = viewModel::dismissCapturedDownload
+            onDismiss = viewModel::dismissCapturedDownload,
+            onVariantSelected = viewModel::selectCapturedVariant,
+            onCopyStreamUrl = { viewModel.showMessage("Stream link copied") }
         )
     }
 
