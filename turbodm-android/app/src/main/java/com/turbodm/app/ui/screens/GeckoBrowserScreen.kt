@@ -77,12 +77,18 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import android.app.Activity
+import android.os.SystemClock
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -93,8 +99,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
@@ -256,6 +265,14 @@ fun GeckoBrowserScreen(
     var pendingFilePrompt by remember { mutableStateOf<PendingFilePrompt?>(null) }
     var allowlistedHosts by remember { mutableStateOf(setOf<String>()) }
     var totalTabDrag by remember { mutableIntStateOf(0) }
+    var addressDragRawPx by remember { mutableFloatStateOf(0f) }
+    val animatedAddressDragPx by animateFloatAsState(
+        targetValue = addressDragRawPx.coerceIn(-120f, 120f),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        label = "address_bar_swipe"
+    )
+    var lastBackPressAtMs by remember { mutableLongStateOf(0L) }
+    val haptic = LocalHapticFeedback.current
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -493,7 +510,8 @@ fun GeckoBrowserScreen(
                     title = if (uri.isBlank()) "New Tab" else cleanHost(uri),
                     isPrivate = tab.isPrivate,
                     desktopMode = tab.isDesktopMode,
-                    select = true
+                    select = true,
+                    parentTabId = tab.id
                 )
                 // IMPORTANT: GeckoView opens the newly-created unopened session itself.
                 val unopened = newTab.createUnopenedSession(
@@ -718,8 +736,53 @@ fun GeckoBrowserScreen(
     }
     val tabAccent = if (activeTab?.isPrivate == true) tc.privateAccent else tc.accent
 
-    // Back gesture hierarchy: fullscreen -> editor -> find -> tab grid -> web back
-    BackHandler(enabled = isFullscreen || isEditingAddress || showFindBar || showTabsGrid || (activeTab?.canGoBack == true)) {
+    fun switchRelativeTab(delta: Int) {
+        val list = GeckoTabStore.tabs
+        if (list.size <= 1) return
+        val currentIdx = list.indexOfFirst { it.id == GeckoTabStore.activeTabId }
+        if (currentIdx < 0) return
+        val nextIdx = (currentIdx + delta + list.size) % list.size
+        captureCurrentSnapshot(activeTab)
+        GeckoTabStore.activeTabId = list[nextIdx].id
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        persistNow()
+    }
+
+    fun goBackOrHome(tab: GeckoTabState?): Boolean {
+        if (tab == null) return false
+        if (tab.canGoBack) {
+            tab.errorTitle = null
+            tab.errorMessage = null
+            tab.session?.goBack()
+            return true
+        }
+        if (!tab.isStartPage) {
+            val parentId = tab.parentTabId
+            if (parentId != null && GeckoTabStore.tabs.any { it.id == parentId }) {
+                GeckoTabStore.closeTab(tab.id)
+                GeckoTabStore.activeTabId = parentId
+            } else {
+                tab.session?.stop()
+                tab.errorTitle = null
+                tab.errorMessage = null
+                tab.isLoading = false
+                tab.progress = 0
+                tab.canGoBack = false
+                tab.canGoForward = false
+                tab.url = GECKO_START_PAGE_URL
+                tab.lastRequestedUrl = GECKO_START_PAGE_URL
+                tab.title = "New Tab"
+                runCatching { geckoViewRef?.releaseSession() }
+                tab.closeSession()
+            }
+            persistNow()
+            return true
+        }
+        return false
+    }
+
+    // Back gesture hierarchy: fullscreen -> editor -> find -> tab grid -> web back -> parent tab / start page -> double-press exit
+    BackHandler(enabled = true) {
         when {
             isFullscreen -> {
                 activeTab?.session?.exitFullScreen()
@@ -734,7 +797,16 @@ fun GeckoBrowserScreen(
                 activeTab?.session?.finder?.clear()
             }
             showTabsGrid -> showTabsGrid = false
-            activeTab?.canGoBack == true -> activeTab.session?.goBack()
+            goBackOrHome(activeTab) -> Unit
+            else -> {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastBackPressAtMs < 2000L) {
+                    (context as? Activity)?.finish()
+                } else {
+                    lastBackPressAtMs = now
+                    onShowMessageState("Press back again to exit")
+                }
+            }
         }
     }
 
@@ -793,7 +865,7 @@ fun GeckoBrowserScreen(
                                 }
                             }
 
-                            // Non-collapsing address display pill (opens dedicated editor overlay)
+                            // Non-collapsing address display pill (tap to edit, swipe left/right to switch tabs)
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
                                 color = MaterialTheme.colorScheme.surface,
@@ -805,6 +877,29 @@ fun GeckoBrowserScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(42.dp)
+                                    .graphicsLayer {
+                                        translationX = animatedAddressDragPx
+                                    }
+                                    .pointerInput(GeckoTabStore.tabs.size, GeckoTabStore.activeTabId) {
+                                        detectHorizontalDragGestures(
+                                            onDragStart = { addressDragRawPx = 0f },
+                                            onHorizontalDrag = { change, dragAmount ->
+                                                if (GeckoTabStore.tabs.size > 1) {
+                                                    change.consume()
+                                                    addressDragRawPx += dragAmount
+                                                }
+                                            },
+                                            onDragCancel = { addressDragRawPx = 0f },
+                                            onDragEnd = {
+                                                val total = addressDragRawPx
+                                                addressDragRawPx = 0f
+                                                val thresholdPx = 60.dp.toPx()
+                                                if (GeckoTabStore.tabs.size > 1 && kotlin.math.abs(total) >= thresholdPx) {
+                                                    if (total < 0f) switchRelativeTab(1) else switchRelativeTab(-1)
+                                                }
+                                            }
+                                        )
+                                    }
                                     .clickable { openAddressEditor(activeTab.url) }
                             ) {
                                 Row(
@@ -1101,21 +1196,15 @@ fun GeckoBrowserScreen(
                             .pointerInput(GeckoTabStore.tabs.size, GeckoTabStore.activeTabId) {
                                 detectHorizontalDragGestures(
                                     onDragStart = { totalTabDrag = 0 },
-                                    onHorizontalDrag = { _, dragAmount -> totalTabDrag += dragAmount.toInt() },
+                                    onHorizontalDrag = { change, dragAmount ->
+                                        if (GeckoTabStore.tabs.size > 1) {
+                                            change.consume()
+                                            totalTabDrag += dragAmount.toInt()
+                                        }
+                                    },
                                     onDragEnd = {
-                                        val list = GeckoTabStore.tabs
-                                        if (list.size > 1 && kotlin.math.abs(totalTabDrag) > 90) {
-                                            val idx = list.indexOfFirst { it.id == GeckoTabStore.activeTabId }
-                                            if (idx >= 0) {
-                                                val next = if (totalTabDrag < 0) {
-                                                    (idx + 1) % list.size
-                                                } else {
-                                                    (idx - 1 + list.size) % list.size
-                                                }
-                                                captureCurrentSnapshot(activeTab)
-                                                GeckoTabStore.activeTabId = list[next].id
-                                                persistNow()
-                                            }
+                                        if (GeckoTabStore.tabs.size > 1 && kotlin.math.abs(totalTabDrag) > 60.dp.toPx()) {
+                                            if (totalTabDrag < 0) switchRelativeTab(1) else switchRelativeTab(-1)
                                         }
                                     }
                                 )
@@ -1130,15 +1219,16 @@ fun GeckoBrowserScreen(
                                 horizontalArrangement = Arrangement.SpaceEvenly,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                val canNavigateBack = activeTab != null && (activeTab.canGoBack || !activeTab.isStartPage)
                                 IconButton(
-                                    onClick = { activeTab?.session?.goBack() },
-                                    enabled = activeTab?.canGoBack == true,
+                                    onClick = { goBackOrHome(activeTab) },
+                                    enabled = canNavigateBack,
                                     modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                         contentDescription = "Back",
-                                        tint = if (activeTab?.canGoBack == true) MaterialTheme.colorScheme.onBackground else tc.textMuted.copy(alpha = 0.35f)
+                                        tint = if (canNavigateBack) MaterialTheme.colorScheme.onBackground else tc.textMuted.copy(alpha = 0.35f)
                                     )
                                 }
 

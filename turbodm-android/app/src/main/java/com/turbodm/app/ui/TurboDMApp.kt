@@ -47,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.zIndex
 import com.turbodm.app.data.model.DownloadStatus
 import com.turbodm.app.ui.components.AddUrlDialog
@@ -107,6 +108,11 @@ fun TurboDMApp(viewModel: MainViewModel) {
                 viewModel.selectTab(event.targetTab)
             }
         }
+    }
+
+    // Never minimize immediately from Now / Library / You — return to Browse first
+    BackHandler(enabled = selectedTab != MainViewModel.TAB_BROWSE) {
+        viewModel.selectTab(MainViewModel.TAB_BROWSE)
     }
 
     val showPillNav = !(selectedTab == MainViewModel.TAB_BROWSE && browserChromeHidden)

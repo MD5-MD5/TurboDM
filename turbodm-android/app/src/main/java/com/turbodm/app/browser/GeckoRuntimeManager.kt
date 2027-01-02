@@ -122,7 +122,8 @@ class GeckoTabState(
     initialUrl: String,
     initialTitle: String = if (initialUrl == GECKO_START_PAGE_URL) "New Tab" else initialUrl,
     val isPrivate: Boolean = false,
-    initialDesktopMode: Boolean = false
+    initialDesktopMode: Boolean = false,
+    val parentTabId: Long? = null
 ) {
     var url by mutableStateOf(initialUrl)
     var title by mutableStateOf(initialTitle)
@@ -273,14 +274,16 @@ object GeckoTabStore {
         title: String = if (url == GECKO_START_PAGE_URL) "New Tab" else url,
         isPrivate: Boolean = false,
         desktopMode: Boolean = false,
-        select: Boolean = true
+        select: Boolean = true,
+        parentTabId: Long? = null
     ): GeckoTabState {
         val tab = GeckoTabState(
             id = nextTabId(),
             initialUrl = url,
             initialTitle = title,
             isPrivate = isPrivate,
-            initialDesktopMode = desktopMode
+            initialDesktopMode = desktopMode,
+            parentTabId = parentTabId
         )
         tabs.add(tab)
         if (select) activeTabId = tab.id
