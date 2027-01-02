@@ -20,11 +20,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
@@ -61,6 +65,14 @@ import com.turbodm.app.ui.components.TelemetryDetailSheet
 import com.turbodm.app.ui.theme.LocalTurboColors
 import com.turbodm.app.ui.theme.TabularStyle
 
+private enum class NowFilter(val label: String) {
+    ALL("All"),
+    ACTIVE("Active"),
+    PAUSED("Paused"),
+    COMPLETED("Completed"),
+    CANCELLED("Cancelled")
+}
+
 @Composable
 fun NowScreen(
     downloads: List<DownloadWithChunks>,
@@ -94,7 +106,18 @@ fun NowScreen(
     val queuedItems = remember(downloads) {
         downloads.filter { it.task.status == DownloadStatus.QUEUED }
     }
+    val completedItems = remember(downloads) {
+        downloads
+            .filter { it.task.status == DownloadStatus.COMPLETED }
+            .sortedByDescending { it.task.completedAt ?: it.task.updatedAt }
+    }
+    val cancelledItems = remember(downloads) {
+        downloads
+            .filter { it.task.status == DownloadStatus.CANCELLED }
+            .sortedByDescending { it.task.updatedAt }
+    }
 
+    var selectedFilter by remember { mutableStateOf(NowFilter.ALL) }
     var inspectedId by remember { mutableStateOf<Long?>(null) }
     var deleteCandidate by remember { mutableStateOf<DownloadEntity?>(null) }
 
@@ -102,7 +125,7 @@ fun NowScreen(
     val totalStrands = activeItems.sumOf { it.task.activeThreads }
     val speedFormatted = remember(totalSpeed) { splitSpeedValueAndUnit(totalSpeed) }
     val heroItem = activeItems.firstOrNull()
-    val hasAnyWork = activeItems.isNotEmpty() || failedItems.isNotEmpty() || pausedItems.isNotEmpty() || queuedItems.isNotEmpty()
+    val hasAnyWork = downloads.isNotEmpty()
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -239,45 +262,164 @@ fun NowScreen(
                 }
             }
         } else {
+            // Filter pills so All / Active / Paused / Completed / Cancelled are always one tap away
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val filterCounts = mapOf(
+                    NowFilter.ALL to downloads.size,
+                    NowFilter.ACTIVE to (activeItems.size + queuedItems.size),
+                    NowFilter.PAUSED to (pausedItems.size + failedItems.size),
+                    NowFilter.COMPLETED to completedItems.size,
+                    NowFilter.CANCELLED to cancelledItems.size
+                )
+                NowFilter.entries.forEach { filter ->
+                    val count = filterCounts[filter] ?: 0
+                    val selected = selectedFilter == filter
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (selected) tc.accentContainer else MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) tc.accentBorder else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier.clickable { selectedFilter = filter }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = filter.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) tc.accent else MaterialTheme.colorScheme.onSurface
+                            )
+                            if (count > 0) {
+                                Text(
+                                    text = count.toString(),
+                                    style = MaterialTheme.typography.labelSmall.merge(TabularStyle),
+                                    color = if (selected) tc.accent else tc.textMuted
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val showActiveSection = selectedFilter == NowFilter.ALL || selectedFilter == NowFilter.ACTIVE
+            val showFailedSection = selectedFilter == NowFilter.ALL || selectedFilter == NowFilter.PAUSED
+            val showPausedSection = selectedFilter == NowFilter.ALL || selectedFilter == NowFilter.PAUSED
+            val showQueuedSection = selectedFilter == NowFilter.ALL || selectedFilter == NowFilter.ACTIVE
+            val showCompletedSection = selectedFilter == NowFilter.ALL || selectedFilter == NowFilter.COMPLETED
+            val showCancelledSection = selectedFilter == NowFilter.ALL || selectedFilter == NowFilter.CANCELLED
+
+            val visibleCount =
+                (if (showActiveSection) activeItems.size else 0) +
+                (if (showFailedSection) failedItems.size else 0) +
+                (if (showPausedSection) pausedItems.size else 0) +
+                (if (showQueuedSection) queuedItems.size else 0) +
+                (if (showCompletedSection) completedItems.size else 0) +
+                (if (showCancelledSection) cancelledItems.size else 0)
+
+            if (visibleCount == 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 32.dp)
+                        .padding(bottom = 104.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = when (selectedFilter) {
+                            NowFilter.ACTIVE -> "No active or queued downloads"
+                            NowFilter.PAUSED -> "No paused or failed downloads"
+                            NowFilter.COMPLETED -> "No completed downloads yet"
+                            NowFilter.CANCELLED -> "No cancelled downloads"
+                            NowFilter.ALL -> "No downloads yet"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = tc.textMuted,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 112.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Hero live speed + 1:1 strand visualizer
-                if (heroItem != null) {
+                // Hero live speed + percentage & ETA pinned on the speed line (never cut off by long filenames)
+                if (showActiveSection && heroItem != null) {
                     item(key = "hero") {
                         val task = heroItem.task
+                        val pct = (task.progressFraction * 100f).toInt().coerceIn(0, 100)
+                        val etaText = task.etaSeconds?.let { "${FilenameUtils.formatEta(it)} left" }
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Column(
-                                modifier = Modifier.clickable { inspectedId = task.id }
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { inspectedId = task.id },
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Row(
-                                    verticalAlignment = Alignment.Bottom,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Bottom
                                 ) {
-                                    Text(
-                                        text = speedFormatted.first,
-                                        style = MaterialTheme.typography.displayLarge.copy(fontSize = 54.sp),
-                                        color = MaterialTheme.colorScheme.onBackground
-                                    )
-                                    Text(
-                                        text = speedFormatted.second,
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = tc.accent,
+                                    Row(
+                                        verticalAlignment = Alignment.Bottom,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    ) {
+                                        Text(
+                                            text = speedFormatted.first,
+                                            style = MaterialTheme.typography.displayLarge.copy(fontSize = 52.sp),
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = speedFormatted.second,
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = tc.accent,
+                                            modifier = Modifier.padding(bottom = 10.dp),
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column(
+                                        horizontalAlignment = Alignment.End,
                                         modifier = Modifier.padding(bottom = 10.dp)
-                                    )
+                                    ) {
+                                        Text(
+                                            text = "$pct%",
+                                            style = MaterialTheme.typography.titleMedium.merge(TabularStyle).copy(fontWeight = FontWeight.Bold),
+                                            color = tc.accent,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                        if (etaText != null) {
+                                            Text(
+                                                text = etaText,
+                                                style = MaterialTheme.typography.labelSmall.merge(TabularStyle),
+                                                color = tc.textMuted,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
                                 }
-                                val pct = (task.progressFraction * 100f).toInt()
                                 Text(
-                                    text = buildString {
-                                        append(task.fileName)
-                                        append(" · $pct%")
-                                        task.etaSeconds?.let { append(" · ${FilenameUtils.formatEta(it)} left") }
-                                    },
-                                    style = MaterialTheme.typography.bodySmall.merge(TabularStyle),
+                                    text = task.fileName,
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = tc.textMuted,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -374,7 +516,7 @@ fun NowScreen(
                                     ) {
                                         Icon(Icons.Rounded.Stop, null, tint = tc.danger, modifier = Modifier.size(18.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text(text = "Stop", style = MaterialTheme.typography.labelMedium)
+                                        Text(text = "Cancel", style = MaterialTheme.typography.labelMedium)
                                     }
                                 }
                             }
@@ -383,9 +525,9 @@ fun NowScreen(
                 }
 
                 // Additional active downloads beyond hero
-                if (activeItems.size > 1) {
+                if (showActiveSection && activeItems.size > 1) {
                     item(key = "header_more_active") {
-                        Text("ALSO MOVING", style = MaterialTheme.typography.labelSmall, color = tc.textMuted)
+                        Text("ALSO MOVING (${activeItems.size - 1})", style = MaterialTheme.typography.labelSmall, color = tc.textMuted)
                     }
                     items(activeItems.drop(1), key = { it.task.id }) { item ->
                         QueueRowCard(
@@ -398,7 +540,7 @@ fun NowScreen(
                 }
 
                 // Separate FAILED section (never hidden under Paused!)
-                if (failedItems.isNotEmpty()) {
+                if (showFailedSection && failedItems.isNotEmpty()) {
                     item(key = "header_failed") {
                         Text(
                             text = "NEEDS ATTENTION (${failedItems.size})",
@@ -417,9 +559,9 @@ fun NowScreen(
                 }
 
                 // Paused section
-                if (pausedItems.isNotEmpty()) {
+                if (showPausedSection && pausedItems.isNotEmpty()) {
                     item(key = "header_paused") {
-                        Text("PAUSED", style = MaterialTheme.typography.labelSmall, color = tc.textMuted)
+                        Text("PAUSED (${pausedItems.size})", style = MaterialTheme.typography.labelSmall, color = tc.textMuted)
                     }
                     items(pausedItems, key = { it.task.id }) { item ->
                         QueueRowCard(
@@ -432,9 +574,9 @@ fun NowScreen(
                 }
 
                 // Up Next / Queued section
-                if (queuedItems.isNotEmpty()) {
+                if (showQueuedSection && queuedItems.isNotEmpty()) {
                     item(key = "header_queued") {
-                        Text("UP NEXT", style = MaterialTheme.typography.labelSmall, color = tc.textMuted)
+                        Text("UP NEXT (${queuedItems.size})", style = MaterialTheme.typography.labelSmall, color = tc.textMuted)
                     }
                     items(queuedItems, key = { it.task.id }) { item ->
                         QueueRowCard(
@@ -445,6 +587,37 @@ fun NowScreen(
                         )
                     }
                 }
+
+                // Completed download history
+                if (showCompletedSection && completedItems.isNotEmpty()) {
+                    item(key = "header_completed") {
+                        Text("COMPLETED (${completedItems.size})", style = MaterialTheme.typography.labelSmall, color = tc.accent)
+                    }
+                    items(completedItems, key = { it.task.id }) { item ->
+                        QueueRowCard(
+                            item = item,
+                            onTap = { inspectedId = item.task.id },
+                            onPrimaryAction = { onOpen(item.task) },
+                            onSecondaryAction = { deleteCandidate = item.task }
+                        )
+                    }
+                }
+
+                // Cancelled download history
+                if (showCancelledSection && cancelledItems.isNotEmpty()) {
+                    item(key = "header_cancelled") {
+                        Text("CANCELLED (${cancelledItems.size})", style = MaterialTheme.typography.labelSmall, color = tc.textMuted)
+                    }
+                    items(cancelledItems, key = { it.task.id }) { item ->
+                        QueueRowCard(
+                            item = item,
+                            onTap = { inspectedId = item.task.id },
+                            onPrimaryAction = { onResume(item.task.id) },
+                            onSecondaryAction = { deleteCandidate = item.task }
+                        )
+                    }
+                }
+            }
             }
         }
         }
@@ -495,10 +668,13 @@ private fun QueueRowCard(
     val isFailed = status == DownloadStatus.FAILED
     val isPaused = status == DownloadStatus.PAUSED
     val isQueued = status == DownloadStatus.QUEUED
+    val isCompleted = status == DownloadStatus.COMPLETED
+    val isCancelled = status == DownloadStatus.CANCELLED
 
     val accent = when {
         isFailed -> tc.danger
         isPaused || isQueued -> tc.warning
+        isCancelled -> tc.textMuted
         else -> tc.accent
     }
 
@@ -507,7 +683,11 @@ private fun QueueRowCard(
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             1.dp,
-            if (isFailed) tc.danger.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outlineVariant
+            when {
+                isFailed -> tc.danger.copy(alpha = 0.35f)
+                isCompleted -> tc.accentBorder.copy(alpha = 0.55f)
+                else -> MaterialTheme.colorScheme.outlineVariant
+            }
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -520,46 +700,102 @@ private fun QueueRowCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         text = task.fileName,
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val subtitle = when {
-                        isActive -> "${FilenameUtils.formatSpeed(task.speedBytesPerSec)} · ${(task.progressFraction * 100).toInt()}%"
-                        isFailed -> task.errorMessage?.take(42) ?: "Download failed"
-                        isPaused -> "${(task.progressFraction * 100).toInt()}% saved · Paused"
-                        else -> "${if (task.totalBytes > 0) FilenameUtils.formatBytes(task.totalBytes) else "Queued"} · Waiting"
+                    if (isActive) {
+                        val pct = (task.progressFraction * 100f).toInt().coerceIn(0, 100)
+                        val etaText = task.etaSeconds?.let { " · ${FilenameUtils.formatEta(it)} left" }.orEmpty()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = FilenameUtils.formatSpeed(task.speedBytesPerSec),
+                                style = MaterialTheme.typography.bodySmall.merge(TabularStyle),
+                                color = tc.accent,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = "$pct%$etaText",
+                                style = MaterialTheme.typography.bodySmall.merge(TabularStyle),
+                                color = tc.textMuted,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    } else {
+                        val subtitle = when {
+                            isFailed -> task.errorMessage?.take(48) ?: "Download failed"
+                            isPaused -> "${(task.progressFraction * 100).toInt()}% saved · Paused"
+                            isCompleted -> {
+                                val size = FilenameUtils.formatBytes(task.totalBytes.takeIf { it > 0L } ?: task.downloadedBytes)
+                                val elapsedMs = (task.completedAt ?: 0L) - task.createdAt
+                                if (task.completedAt != null && task.createdAt > 0L && elapsedMs >= 1000L) {
+                                    "$size · Done in ${FilenameUtils.formatEta(elapsedMs / 1000L)}"
+                                } else {
+                                    "$size · Completed"
+                                }
+                            }
+                            isCancelled -> {
+                                if (task.totalBytes > 0L) "Cancelled · ${FilenameUtils.formatBytes(task.totalBytes)}"
+                                else "Cancelled"
+                            }
+                            else -> "${if (task.totalBytes > 0) FilenameUtils.formatBytes(task.totalBytes) else "Queued"} · Waiting"
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            if (isCompleted) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = tc.accent,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall.merge(TabularStyle),
+                                color = if (isFailed) tc.danger else tc.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall.merge(TabularStyle),
-                        color = if (isFailed) tc.danger else tc.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
 
-                IconButton(onClick = onPrimaryAction, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onPrimaryAction, modifier = Modifier.size(40.dp)) {
                     Icon(
                         imageVector = when {
                             isActive -> Icons.Rounded.Pause
-                            isFailed -> Icons.Rounded.Replay
+                            isCompleted -> Icons.Rounded.OpenInNew
+                            isFailed || isCancelled -> Icons.Rounded.Replay
                             else -> Icons.Rounded.PlayArrow
                         },
-                        contentDescription = null,
+                        contentDescription = when {
+                            isActive -> "Pause"
+                            isCompleted -> "Open file"
+                            isFailed || isCancelled -> "Retry download"
+                            else -> "Resume"
+                        },
                         tint = accent,
                         modifier = Modifier.size(20.dp)
                     )
                 }
-                IconButton(onClick = onSecondaryAction, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onSecondaryAction, modifier = Modifier.size(40.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Remove",
+                        contentDescription = if (isActive) "Cancel" else "Remove",
                         tint = tc.textMuted,
                         modifier = Modifier.size(18.dp)
                     )
