@@ -131,7 +131,7 @@ import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
 
 private const val FALLBACK_FIREFOX_MOBILE_UA =
-    "Mozilla/5.0 (Android 14; Mobile; rv:136.0) Gecko/136.0 Firefox/136.0"
+    "Mozilla/5.0 (Android 14; Mobile; rv:137.0) Gecko/137.0 Firefox/137.0"
 
 private sealed interface GeckoPromptDialogState {
     data class Alert(

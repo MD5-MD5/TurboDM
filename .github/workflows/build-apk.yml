@@ -126,8 +126,8 @@ jobs:
           body: |
             Automated APK build for **TurboDM 2.0** (branch `${{ github.ref_name }}`, commit `${{ github.sha }}`).
 
-            ### What's New in 2.0 (Mozilla GeckoView 162)
-            - **Embedded Mozilla GeckoView 162 engine**: a standalone-grade Firefox browser runs 100% inside TurboDM — no Share-link step or external browser switching
+            ### What's New in 2.0 (Mozilla GeckoView 137)
+            - **Embedded Mozilla GeckoView 137 engine**: a standalone-grade Firefox browser runs 100% inside TurboDM — no Share-link step or external browser switching
             - **Automatic Download Capture**: every download click/response is intercepted automatically via GeckoView (`onExternalResponse`) after redirects/Cloudflare complete and opens straight in TurboDM's 32-strand **Grab** sheet
             - **Long-press Grab**: long-press any link, video, audio, or image for **Grab with TurboDM**, **Open in new tab**, **Open in private tab**, **Copy**, or **Share**
             - **Chrome/Brave-style Tabs & Real Private Mode**: single `GeckoView` engine with instant `GeckoSession` tab switching, live page snapshots, swipe-to-close with **Undo**, isolated Private lane, and persistent normal tabs
